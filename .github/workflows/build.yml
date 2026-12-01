@@ -31,6 +31,11 @@ jobs:
       - name: Install Dependencies
         run: npm ci
 
+      # 빌드 전에 문법 검사 + 모듈 자가진단(npm run check)을 돌린다.
+      # 실패하면 빌드·릴리스 게시가 멈춘다 — 깨진 코드가 태그 하나로 사용자에게 자동 업데이트되지 않게.
+      - name: Self-check (npm run check)
+        run: npm run check
+
       # 윈도우 빌드를 위해 adb/scrcpy 실행 바이너리 준비
       - name: Prepare Windows Binaries
         if: matrix.os == 'windows-latest'
