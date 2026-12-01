@@ -4872,7 +4872,8 @@ async function setupDeviceProxy() {
   const port = parseInt($('proxyPort')?.value || 8888)
   const r = await window.db.proxySetupDevice({ serial: state.serial, proxyPort: port })
   if (r.ok) {
-    showToast(`기기 프록시 설정 완료 → ${r.pcIp}:${r.proxyPort}`)
+    // 프록시는 이렇게 설정한 기기에서 오는 접속만 받는다 (같은 망의 다른 기기·PC 는 막힌다)
+    showToast(`기기 프록시 설정 완료 → ${r.pcIp}:${r.proxyPort} (이 기기 ${r.deviceIp} 만 허용)`)
   } else {
     showToast('기기 프록시 설정 실패: ' + r.message, true)
   }
