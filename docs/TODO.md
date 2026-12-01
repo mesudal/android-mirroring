@@ -51,3 +51,10 @@ APK 설치 UI는 미러링 탭으로 이동했다. 설치 진행 목록(`install
 - 결과: 스냅샷 차이(사라진·바뀐 항목)와 확인 시나리오 결과를 한 보고서로. 차이는 사람이 판정한다(의도된 변경일 수 있다).
 - 제약: 다운그레이드는 데이터를 지워야 해서(`install -r -d` 는 디버그 빌드만 가능) 같은 기기에서 반복하려면 매번 이전 버전으로 새로 설치해야 한다. 앱 내부 저장소(SharedPreferences·DB)는 디버그 빌드가 아니면 adb 로 읽을 수 없어 화면에 보이는 정보로 비교한다.
 - 시나리오에 `phase: "before" | "after"` 를 두고, 업데이트 실행은 `{ appId, variantId, fromApk, toApk, before: [...], after: [...] }` 로 묶는다. 체크리스트 원본과 테스트 계정이 있어야 시작할 수 있다.
+
+## 7. Electron 업그레이드
+
+지금 Electron 29(Chromium 122)는 지원이 끝나 보안 패치가 없다. 올릴 때 반드시 같이 고칠 것:
+
+- **Electron 32 부터 `File.path` 가 없어진다.** 렌더러의 APK·파일 끌어 놓기(`handleApkDrop`, `handleMirrorDrop`)가 `f.path` 로 경로를 읽으므로 그대로 올리면 끌어 놓기 설치·전송이 깨진다. preload 에서 `webUtils.getPathForFile(file)` 을 노출해 바꾼다.
+- 올린 뒤 끌어 놓기 설치, 미러링(WebCodecs 디코딩), 자동 업데이트, Jira 첨부(FormData·Blob)를 실기기로 확인한다.
