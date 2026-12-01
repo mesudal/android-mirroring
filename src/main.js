@@ -1812,7 +1812,10 @@ ipcMain.handle('proxy:start', async (_, port) => {
     certManager = new CertManager(certDir)
     proxyServer = new ProxyServer(certManager, (packet) => {
       mainWindow?.webContents.send('proxy:packet', packet)
+    }, {
+      onBlocked: ip => logMirror(`[프록시] 허용되지 않은 기기의 접속을 막았습니다: ${ip} — 이 기기를 쓰려면 "기기 프록시 설정"을 하세요`),
     })
+    proxyServer.setAllowed(proxyAllowed.values())   // 캡처를 다시 켜도 설정해 둔 기기는 그대로 허용
     const actualPort = await proxyServer.start(port || 8888)
     return { ok: true, port: actualPort }
   } catch (e) {
@@ -1828,31 +1831,36 @@ ipcMain.handle('proxy:stop', async () => {
   return { ok: true }
 })
 
-// 기기에 프록시 설정 (ADB)
+// 프록시 접속을 허용한 기기: serial → 기기 Wi-Fi IP. "기기 프록시 설정"한 기기만 프록시를 쓸 수 있다.
+const proxyAllowed = new Map()
+
+function applyProxyAllowed() {
+  proxyServer?.setAllowed(proxyAllowed.values())
+}
+
+// 기기에 프록시 설정 (ADB) — 기기의 Wi-Fi IP 를 허용 목록에 넣고, 기기와 같은 망의 PC 주소를 프록시로 준다
 ipcMain.handle('proxy:setup-device', async (_, { serial, proxyPort }) => {
   try {
-    // PC의 로컬 IP 획득
-    const nets = os.networkInterfaces()
-    let pcIp = '127.0.0.1'
-    for (const name of Object.keys(nets)) {
-      for (const net of nets[name]) {
-        if (net.family === 'IPv4' && !net.internal) {
-          pcIp = net.address
-          break
-        }
-      }
-    }
+    const ipOut = await runAdb(['-s', serial, 'shell', 'ip', '-o', '-4', 'addr', 'show'])
+    const deviceIp = ProxyServer.parseDeviceIpv4(ipOut)
+    if (!deviceIp) return { ok: false, message: '기기의 Wi-Fi IP 를 찾지 못했습니다 — 기기가 PC 와 같은 Wi-Fi 에 연결돼 있어야 합니다' }
+    const pcIp = ProxyServer.pickPcIpFor(deviceIp, os.networkInterfaces())
     await runAdb(['-s', serial, 'shell', 'settings', 'put', 'global', 'http_proxy', `${pcIp}:${proxyPort}`])
-    return { ok: true, pcIp, proxyPort }
+    proxyAllowed.set(serial, deviceIp)
+    applyProxyAllowed()
+    logMirror(`[프록시] ${serial} (${deviceIp}) 허용 → ${pcIp}:${proxyPort}`)
+    return { ok: true, pcIp, proxyPort, deviceIp }
   } catch (e) {
     return { ok: false, message: String(e) }
   }
 })
 
-// 기기에서 프록시 해제
+// 기기에서 프록시 해제 — 허용 목록에서도 뺀다
 ipcMain.handle('proxy:clear-device', async (_, serial) => {
   try {
     await runAdb(['-s', serial, 'shell', 'settings', 'put', 'global', 'http_proxy', ':0'])
+    proxyAllowed.delete(serial)
+    applyProxyAllowed()
     return { ok: true }
   } catch (e) {
     return { ok: false, message: String(e) }

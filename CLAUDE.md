@@ -20,7 +20,7 @@ npm run notarize:mac # 위 + Apple 공증 + staple (외부 배포용, 20분+)
 node src/jira.js          # Jira 모듈 자가진단 (fetch 를 가짜로 바꿔 끼운 assert 스위트)
 node src/hid-keyboard.js  # HID 리포트/디스크립터 자가진단
 node src/mirror-bridge.js # session_meta 레이아웃 판별 자가진단
-npm run check             # 위 자가진단 + renderer.js 문법 검사
+npm run check             # 모든 모듈 자가진단(qa-*, apk-info, proxy-server, win-elevation …) + main·preload·renderer 문법 검사. CI 가 빌드 전에 돌린다
 ```
 
 - **테스트 러너·린트·번들러가 없다.** 검증은 위 자가진단(`require.main === module` 가드 안의 `assert`), `npm run check`, `npm run dev` 직접 실행으로 한다. 순수 로직을 새로 추가하면 같은 방식으로 자가진단을 붙인다(Electron 의존이 없어야 단독 실행된다).
@@ -136,6 +136,8 @@ main.js          qa:accounts-* / qa:checklist(-import) / qa:scenarios / qa:run �
 ### 5. 패킷 분석 프록시 (`src/proxy-server.js`, `src/cert-manager.js`)
 
 MITM HTTP/HTTPS 프록시. CONNECT 터널을 가로채 node-forge 로 호스트별 인증서를 즉석 발급(CA 는 `userData/proxy-certs` 에 영속)하고, 복호화한 요청/응답을 `proxy:packet` 이벤트로 렌더러에 흘린다. 기기 설정은 adb(`settings put global http_proxy`) 로 자동 주입한다.
+
+- **프록시는 기기가 닿아야 해서 `0.0.0.0` 으로 열지만, "기기 프록시 설정"(`proxy:setup-device`)한 기기의 Wi-Fi IP 와 이 PC(루프백)만 접속을 받는다.** 나머지는 연결 단계(`connection` 이벤트)에서 끊고 `[프록시] 허용되지 않은 기기…` 로그를 IP 당 1분에 한 번 남긴다. 그대로 열어 두면 같은 망의 누구나 이 PC 를 프록시로 쓸 수 있고 그 트래픽이 패킷 목록에 섞인다. 허용 목록은 main 의 `proxyAllowed`(serial → IP)이고 `proxy:clear-device` 가 뺀다. 기기 IP 는 `ip -o -4 addr show` 에서 wlan 우선(`parseDeviceIpv4`), 기기에 알려 줄 PC 주소는 기기와 같은 서브넷의 어댑터(`pickPcIpFor` — VPN·가상 어댑터가 먼저 잡히던 문제). 판별 함수들은 `node src/proxy-server.js` 자가진단이 덮는다.
 `proxy:patch-and-install-apk` 는 **PC 에 Java 가 설치돼 있어야** 하고 `npx apk-mitm` 을 그때그때 실행한다 (번들 아님).
 
 ### 6. 그 외 기능
@@ -155,7 +157,7 @@ MITM HTTP/HTTPS 프록시. CONNECT 터널을 가로채 node-forge 로 호스트�
 
 ## 빌드 / 배포
 
-- `.github/workflows/build.yml` — main/master push 또는 수동 실행 시 windows+macos 매트릭스 빌드. Windows 잡은 빌드 전에 `Windows_setup.ps1` 로 바이너리를 받아 패키지에 포함시키고, macOS 잡은 빈 `bin/` 만 만든다(=배포된 dmg 는 사용자 PC 의 brew adb 에 의존한다). `v*` 태그 푸시는 버전 일치 확인 후 Windows 설치파일·`latest.yml`·`.blockmap` 을 GitHub Release 에 게시한다. Windows 앱은 `electron-updater` 로 공개 GitHub Release 를 확인한다. macOS 앱 내 업데이트는 아직 지원하지 않는다.
+- `.github/workflows/build.yml` — main/master push 또는 수동 실행 시 windows+macos 매트릭스 빌드. **빌드 전에 `npm run check` 를 돌리고, 실패하면 빌드·릴리스 게시가 멈춘다** (릴리스 잡은 `needs: build`). 새 자가진단을 만들면 `package.json` 의 `check` 에 이어 붙일 것. Windows 잡은 빌드 전에 `Windows_setup.ps1` 로 바이너리를 받아 패키지에 포함시키고, macOS 잡은 빈 `bin/` 만 만든다(=배포된 dmg 는 사용자 PC 의 brew adb 에 의존한다). `v*` 태그 푸시는 버전 일치 확인 후 Windows 설치파일·`latest.yml`·`.blockmap` 을 GitHub Release 에 게시한다. Windows 앱은 `electron-updater` 로 공개 GitHub Release 를 확인한다. macOS 앱 내 업데이트는 아직 지원하지 않는다.
 - `bin/` 은 `extraResources` 로 패키지에 통째로 들어간다.
 - **asar 에 넣을 파일은 `build.files` 의 제외 목록으로 거른다.** electron-builder 는 자기 출력 폴더(`dist/`)만 자동으로 빼고 나머지는 저장소 루트를 통째로 담는다. 출력 경로를 바꿨다 되돌리며 남은 `dist-win/`(옛 설치파일)가 들어가 설치파일이 87MB → 274MB 로 부푼 적이 있다. 그래서 `dist*/` 를 통째로 막는다 — 출력 폴더를 바꿔 빌드하면 이번엔 원래 `dist/` 가 들어가기 때문이다. 같은 이유로 `bin/`(이미 `extraResources` 로 들어감 — 패키징 상태에선 `resourcesPath/bin` 만 쓴다), `docs/`, `.omc/`(에이전트 세션 기록), 문서·스크립트도 뺐다. **electron-builder 는 `.gitignore` 를 보지 않고 점(.)으로 시작하는 파일도 담는다** — 루트에 새 비밀 파일을 추가하면 패키징 제외 목록에도 넣는다. 루트에 새 폴더를 만들면 여기에 추가할지 확인하고, 빌드 후 `npx asar list dist/win-unpacked/resources/app.asar` 최상위가 `node_modules · src · public · package.json` 뿐인지 본다.
 
