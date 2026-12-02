@@ -51,6 +51,11 @@ const ACTIONS = {
   overlay: s => (typeof s.allow === 'boolean' ? null : 'allow: true/false 가 필요합니다'),
   location: s => (typeof s.on === 'boolean' ? null : 'on: true/false 가 필요합니다'),
   snapshot: s => (typeof s.name === 'string' && s.name ? null : 'name 이 필요합니다'),
+  save: s => {
+    if (!(typeof s.name === 'string' && /^[A-Za-z0-9_]+$/.test(s.name))) return 'name(영문·숫자·_) 이 필요합니다 — $var.<name> 으로 쓴다'
+    if (s.match !== undefined) { try { new RegExp(s.match) } catch (e) { return `match 정규식 오류: ${e.message}` } }
+    return needSel(s)
+  },
   prompt: s => (typeof s.message === 'string' && s.message ? null : 'message 가 필요합니다'),
   ask: s => (typeof s.message === 'string' && s.message ? null : 'message 가 필요합니다'),
 }

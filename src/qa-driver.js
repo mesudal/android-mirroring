@@ -96,17 +96,20 @@ function createDriver(opts) {
   // ── 화면 구조 ────────────────────────────────────────────────
   // 1) exec-out 으로 표준 출력에 바로 받는다  2) 안 되면 파일로 떠서 읽는다.
   // "could not get idle state" 는 화면이 움직이는 중이라는 뜻이라 잠깐 쉬고 다시 뜬다.
-  async function dump() {
+  // windows: true 면 활성 창만이 아니라 모든 창(--windows)을 뜬다 — 다른 앱 위에 뜬 플로팅 창,
+  //   상태바 알림 등. 시스템 창(내비게이션 바 "뒤로" 등)도 섞이므로 셀렉터의 anyWindow 로만 켠다.
+  async function dump({ windows = false } = {}) {
     let last = ''
+    const args = ['exec-out', 'uiautomator', 'dump', ...(windows ? ['--windows'] : []), '/dev/tty']
     for (let i = 0; i < 3; i++) {
-      const r = await exec(['exec-out', 'uiautomator', 'dump', '/dev/tty'], { timeout: 20000 })
+      const r = await exec(args, { timeout: 20000 })
       const xml = qx.stripDumpTail(r.out)
       if (xml) return dumpResult(xml)
       last = (String(r.out).trim() || r.message || '').split('\n')[0]
       if (!/idle state/i.test(last)) break
       await sleep(500)
     }
-    const f = await shell('uiautomator dump /sdcard/window_dump.xml', { timeout: 20000 })
+    const f = await shell(`uiautomator dump${windows ? ' --windows' : ''} /sdcard/window_dump.xml`, { timeout: 20000 })
     if (f.ok && /dumped to/i.test(f.out)) {
       const c = await exec(['exec-out', 'cat', '/sdcard/window_dump.xml'])
       const xml = qx.stripDumpTail(c.out)
@@ -132,7 +135,7 @@ function createDriver(opts) {
   async function find(sel) {
     const bad = qx.selectorError(sel)
     if (bad) return { ok: false, message: bad }
-    const d = await dump()
+    const d = await dump({ windows: !!sel.anyWindow })
     if (!d.ok) return d
     const node = qx.find(d.nodes, sel)
     if (!node) return { ok: false, message: `요소 없음: ${qx.describeSelector(sel)}`, nodes: d.nodes, xml: d.xml }
@@ -160,7 +163,7 @@ function createDriver(opts) {
     if (bad) return { ok: false, message: bad }
     const until = Date.now() + timeout
     for (;;) {
-      const d = await dump()
+      const d = await dump({ windows: !!sel.anyWindow })
       if (!d.ok) return d
       if (qx.find(d.nodes, sel)) {
         return { ok: false, message: `보이면 안 되는 요소가 있음: ${qx.describeSelector(sel)}`, nodes: d.nodes, xml: d.xml }
