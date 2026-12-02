@@ -5,6 +5,8 @@
 // 지난 결과로 쓴다. 2차를 Fail 만 골라 돌리면 Pass 항목은 2차에 없으므로, 회차 단위가 아니라
 // 항목 단위로 최근 결과를 찾아야 한다.
 
+const { appliesTo, execKind } = require('./qa-checklist')
+
 const STATUSES = ['Pass', 'Fail', 'Blocked', 'Skipped', 'To do']
 
 // 지난 결과 → 이번 결과의 의미
@@ -46,15 +48,19 @@ function latestResults(runs, { appId, variantId, before = Infinity } = {}) {
 //          'all'     — 전부
 //          'custom'  — picked 에 든 것만
 //   keepPriority: 숫자면, 지난 Pass 인 수동 항목이라도 중요도가 이 값 이상이면 포함 ('default' 에서만)
+//   appColumn: 기준표 적용 체크 열 이름(예: 'AOS 무료'). 주면 이 앱에 체크되지 않은 항목은 어느 범위에서도 뺀다
 // 반환: 체크리스트 순서를 지킨 항목 배열
-function selectItems({ items, scenarios, latest = {}, scope = 'default', picked = [], keepPriority = null, variantId = null }) {
+function selectItems({ items, scenarios, latest = {}, scope = 'default', picked = [], keepPriority = null, variantId = null, appColumn = null }) {
   const pickedSet = new Set(picked)
-  const isAuto = id => {
-    const sc = scenarios?.get ? scenarios.get(id) : scenarios?.[id]
+  // 사람 시간이 들지 않는 항목: 자동 시나리오가 있고, 기준표 실행 방식이 개입·사람 판정·수동이 아닌 것
+  const isAuto = it => {
+    const sc = scenarios?.get ? scenarios.get(it.id) : scenarios?.[it.id]
     if (!sc || (sc.mode || 'auto') !== 'auto') return false
+    if (['intervene', 'judge', 'manual'].includes(execKind(it))) return false
     return !variantId || !sc.variants || sc.variants.includes(variantId)
   }
   return (items || []).filter(it => {
+    if (appliesTo(it, appColumn) === false) return false
     const prev = latest[it.id]?.status
     switch (scope) {
       case 'all': return true
@@ -63,7 +69,7 @@ function selectItems({ items, scenarios, latest = {}, scope = 'default', picked 
       default: {
         if (!prev || prev === 'Fail' || prev === 'Blocked') return true
         if (prev === 'Skipped') return false            // iOS 전용·대상 아님 — 다시 돌려도 같다
-        if (isAuto(it.id)) return true                   // 자동은 사람 시간이 안 드니 다시 돌린다 (회귀 확인)
+        if (isAuto(it)) return true                  // 자동은 사람 시간이 안 드니 다시 돌린다 (회귀 확인)
         return keepPriority != null && it.priority != null && it.priority >= keepPriority
       }
     }
@@ -158,6 +164,18 @@ if (require.main === module) {
   assert.deepStrictEqual(ids({ scope: 'all' }).length, 7)
   assert.deepStrictEqual(ids({ scope: 'custom', picked: ['A6', 'A1'] }), ['A1', 'A6'], '체크리스트 순서 유지')
   assert.deepStrictEqual(selectItems({ items, scenarios, latest: {} }).length, 7, '첫 회차는 전부')
+
+  // 기준표 적용 체크 · 실행 방식
+  const tItems = [
+    { id: 'T1', targets: ['AOS 무료'] }, { id: 'T2', targets: ['AOS 단체 관리자'] },
+    { id: 'T3', targets: null }, { id: 'T4', targets: ['AOS 무료'], execMode: '개입' },
+  ]
+  const tSc = new Map([['T1', { mode: 'auto' }], ['T4', { mode: 'auto' }]])
+  const tPrev = { T1: { status: 'Pass' }, T3: { status: 'Pass' }, T4: { status: 'Pass' } }
+  const tIds = o => selectItems({ items: tItems, scenarios: tSc, latest: tPrev, appColumn: 'AOS 무료', ...o }).map(i => i.id)
+  assert.deepStrictEqual(tIds({ scope: 'all' }), ['T1', 'T3', 'T4'], '이 앱에 체크 안 된 T2 는 전부 범위에서도 빠진다 (모르는 T3 는 둔다)')
+  assert.deepStrictEqual(tIds({}), ['T1'], '기본: 지난 Pass 인 개입 항목(T4)은 자동 시나리오가 있어도 사람 시간이 드니 뺀다')
+  assert.deepStrictEqual(tIds({ scope: 'custom', picked: ['T2', 'T3'] }), ['T3'])
 
   // 요약
   const s = summarize([

@@ -23,9 +23,41 @@ const COLUMN_KEYWORDS = [
   ['priority', [/중요도/, /우선\s*순위/, /priority/i]],
   ['type', [/^타입$/, /유형/, /^type$/i]],
   ['note', [/비고/, /^note$/i]],
+  ['execMode', [/실행\s*방식/]],
+  ['humanTask', [/사람이\s*할\s*일/]],
   ['title', [/테스트\s*항목/, /확인\s*항목/, /시험\s*항목/, /테스트\s*내용/, /^항목$/, /^제목$/, /title/i, /항목/]],
 ]
 const FILL_DOWN = ['major', 'minor', 'sub']
+
+// 적용 체크 열 — "이 항목을 어느 앱에서 테스트하는가" (QA 기준표 I~N 열).
+// 머리글이 "AOS 무료" / "iOS 단체 사용자" 처럼 플랫폼 + 타입이고 값이 체크박스(TRUE/FALSE)다.
+// 열 이름이 곧 앱 식별자이고, qa-apps.js 타입의 sheetColumn 과 맞춘다.
+const TARGET_HEADER_RE = /^(aos|ios)\s+\S/i
+const CHECKED_RE = /^(true|1|o|y|yes|v|✓|✔|☑|체크)$/i
+const normTarget = s => clean(s).replace(/\s+/g, ' ').replace(/^aos\b/i, 'AOS').replace(/^ios\b/i, 'iOS')
+
+// 원본 탭 형식(플랫폼 한 칸 + 타입 한 칸) → 적용 대상 목록. 판단할 수 없으면 null (거르지 않는다).
+//   플랫폼: 모든 OS / 공통 = AOS + iOS, 그 밖엔 적힌 것
+//   타입: 공통 = 무료 + 단체 사용자, 관리자 = 단체 관리자만, 무료 / 단체(사용자)
+function targetsFromLegacy(platform, type) {
+  const p = clean(platform).toLowerCase()
+  const t = clean(type)
+  if (!p || !t) return null
+  const plats = /모든|공통|all/.test(p) ? ['AOS', 'iOS']
+    : [/aos|android/.test(p) && 'AOS', /ios/.test(p) && 'iOS'].filter(Boolean)
+  let kinds
+  if (/관리자/.test(t)) kinds = ['단체 관리자']
+  else if (/공통/.test(t)) kinds = ['무료', '단체 사용자']
+  else kinds = [/무료/.test(t) && '무료', /단체|사용자/.test(t) && '단체 사용자'].filter(Boolean)
+  if (!plats.length || !kinds.length) return null
+  return plats.flatMap(pl => kinds.map(k => `${pl} ${k}`))
+}
+
+// 항목이 이 앱(적용 체크 열 이름)에 해당하는지. true / false, 판단할 정보가 없으면 null.
+function appliesTo(item, column) {
+  if (!column || !Array.isArray(item?.targets)) return null
+  return item.targets.includes(normTarget(column))
+}
 
 // RFC 4180 CSV. 따옴표 안의 줄바꿈·쉼표·"" 를 처리하고 맨 앞 BOM 을 뗀다.
 function parseCsv(text) {
@@ -86,6 +118,11 @@ function parseChecklist(csvText, { name = '' } = {}) {
   const header = firstIdRow > 0 ? rows[firstIdRow - 1] : []
   const columns = mapColumns(header)
   columns.id = idCol
+  const usedCols = new Set(Object.values(columns))
+  const targetCols = header
+    .map((h, i) => ({ i, name: normTarget(h) }))
+    .filter(c => !usedCols.has(c.i) && TARGET_HEADER_RE.test(c.name))
+  if (targetCols.length) columns.targets = targetCols.map(c => c.i)
 
   const warnings = []
   if (columns.title === undefined) warnings.push('테스트 항목(제목) 열을 찾지 못했습니다')
@@ -107,6 +144,9 @@ function parseChecklist(csvText, { name = '' } = {}) {
     seen.add(id)
     const priorityText = get('priority')
     const priorityNum = Number((/\d+/.exec(priorityText) || [])[0])
+    const targets = targetCols.length
+      ? targetCols.filter(c => CHECKED_RE.test(clean(row[c.i]))).map(c => c.name)
+      : targetsFromLegacy(get('platform'), get('type'))
     items.push({
       id,
       order: items.length,
@@ -122,6 +162,9 @@ function parseChecklist(csvText, { name = '' } = {}) {
       priorityText,
       type: get('type'),
       note: get('note'),
+      targets,                       // ['AOS 무료', 'iOS 단체 사용자', …] 또는 null(알 수 없음)
+      execMode: get('execMode'),     // 자동 / 개입 / 사람 판정 / 수동 / 해당 없음 (AOS)
+      humanTask: get('humanTask'),
     })
   }
   if (!items.length) return { ok: false, message: '가져올 항목이 없습니다' }
@@ -130,12 +173,25 @@ function parseChecklist(csvText, { name = '' } = {}) {
 
 // 플랫폼 열 값으로 iOS 전용 항목인지 — 지금 자동화는 Android 만 한다
 function isIosOnly(item) {
+  if (Array.isArray(item?.targets) && item.targets.length) return item.targets.every(t => /^ios\b/i.test(t))
   const p = String(item?.platform || '').toLowerCase()
   if (!p) return false
   return /ios/.test(p) && !/aos|android|공통|all/.test(p)
 }
 
-module.exports = { ID_RE, parseCsv, mapColumns, parseChecklist, isIosOnly }
+// 실행 방식 열 값 → 'auto' | 'intervene' | 'judge' | 'manual' | 'na' | '' (비어 있거나 모름)
+function execKind(item) {
+  const m = clean(item?.execMode).replace(/\s+/g, '')
+  if (!m) return ''
+  if (/해당없음/.test(m)) return 'na'
+  if (/사람판정/.test(m)) return 'judge'
+  if (/개입/.test(m)) return 'intervene'
+  if (/수동/.test(m)) return 'manual'
+  if (/자동/.test(m)) return 'auto'
+  return ''
+}
+
+module.exports = { ID_RE, parseCsv, mapColumns, parseChecklist, isIosOnly, targetsFromLegacy, appliesTo, execKind }
 
 // ── 자가진단 ────────────────────────────────────────────────────
 if (require.main === module) {
@@ -183,6 +239,41 @@ if (require.main === module) {
   assert.strictEqual(isIosOnly(a1), false)
   assert.strictEqual(isIosOnly({ platform: '' }), false)
 
+  // 원본 탭 형식: 플랫폼·타입 한 칸 → 적용 대상
+  assert.deepStrictEqual(a1.targets, ['AOS 무료', 'AOS 단체 사용자'], 'AOS + 공통')
+  assert.deepStrictEqual(ba.targets, ['AOS 무료', 'iOS 무료'], 'AOS/iOS + 무료용')
+  assert.deepStrictEqual(targetsFromLegacy('모든 OS', '단체용(관리자)'), ['AOS 단체 관리자', 'iOS 단체 관리자'])
+  assert.deepStrictEqual(targetsFromLegacy('iOS', '단체용(사용자)'), ['iOS 단체 사용자'])
+  assert.strictEqual(targetsFromLegacy('AOS', ''), null, '타입이 비면 모른다')
+  assert.strictEqual(appliesTo(a1, 'AOS 단체 사용자'), true)
+  assert.strictEqual(appliesTo(a1, 'AOS 단체 관리자'), false)
+  assert.strictEqual(appliesTo({ targets: null }, 'AOS 무료'), null, '모르면 거르지 않는다')
+  assert.strictEqual(appliesTo(a1, ''), null, '앱 열이 없으면 거르지 않는다')
+
+  // QA 기준표 형식: 적용 체크 6열(체크박스) + 실행 방식 · 사람이 할 일
+  const MASTER = [
+    'ID,대분류,중분류,테스트 항목,사전 조건,테스트 절차,기대 결과,중요도,AOS 무료,AOS 단체 사용자,AOS 단체 관리자,iOS 무료,iOS 단체 사용자,iOS 단체 관리자,적용 메모,실행 방식 (AOS),사람이 할 일,기기 수,조작 단계 (AI용)',
+    'ZRT_AAA_001,A. 앱 실행,AA. 권한,전화번호 수집 동의,앱 최초 설치,1. 앱 첫 실행,동의 화면,5,TRUE,TRUE,FALSE,FALSE,FALSE,FALSE,iOS 는 수집 안 함,자동,,1,[A] 앱 실행',
+    'ZRT_ABA_002,A. 앱 실행,AB. 업데이트,필수 업데이트,,1. 앱 실행,업데이트 화면,,TRUE,TRUE,FALSE,TRUE,TRUE,FALSE,,개입,담당자에게 서버 최소 버전 설정 요청,1,[A] 앱 실행',
+    'ZRT_FAA_002,F. 기타,FA. 관리자,긴급알림 확인,,,,,FALSE,FALSE,TRUE,FALSE,FALSE,TRUE,,사람 판정,,1,',
+    'ZRT_IDA_002,I. 기타,ID. iOS,iOS 전용,,,,,FALSE,FALSE,FALSE,TRUE,TRUE,FALSE,,해당 없음,,0,',
+  ].join('\n')
+  const m = parseChecklist(MASTER)
+  assert.ok(m.ok, m.message)
+  assert.strictEqual(m.columns.steps, 5, '"조작 단계" 가 아니라 "테스트 절차" 를 절차로 읽는다')
+  assert.strictEqual(m.columns.targets.length, 6, '적용 체크 6열')
+  const [m1, m2, m3, m4] = m.items
+  assert.deepStrictEqual(m1.targets, ['AOS 무료', 'AOS 단체 사용자'])
+  assert.deepStrictEqual(m3.targets, ['AOS 단체 관리자', 'iOS 단체 관리자'])
+  assert.strictEqual(m1.execMode, '자동')
+  assert.strictEqual(m2.humanTask, '담당자에게 서버 최소 버전 설정 요청')
+  assert.deepStrictEqual(m.items.map(execKind), ['auto', 'intervene', 'judge', 'na'])
+  assert.strictEqual(appliesTo(m2, 'aos  단체 사용자'), true, '열 이름 대소문자·공백은 느슨하게')
+  assert.strictEqual(appliesTo(m3, 'AOS 무료'), false)
+  assert.strictEqual(isIosOnly(m4), true, '적용 체크가 iOS 만이면 iOS 전용')
+  assert.strictEqual(isIosOnly(m3), false)
+  assert.strictEqual(m1.priority, 5)
+
   // 머리글이 없어도 ID 열만으로 읽는다 (경고)
   const bare = parseChecklist('ZRT_X_001,제목\nZRT_X_002,제목2')
   assert.ok(bare.ok && bare.items.length === 2)
@@ -192,5 +283,5 @@ if (require.main === module) {
   assert.strictEqual(parseChecklist('').ok, false)
   assert.ok(/ID/.test(parseChecklist('a,b\nc,d').message))
 
-  console.log('qa-checklist 자가진단 통과 — CSV·머리글·병합 셀·중복·iOS')
+  console.log('qa-checklist 자가진단 통과 — CSV·머리글·병합 셀·중복·iOS·적용 체크·실행 방식')
 }

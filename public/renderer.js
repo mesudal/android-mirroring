@@ -1105,6 +1105,7 @@ async function previewQaRun() {
   qaAuto.latest = r.latest || {}
   const manualNote = o.manualForUnscripted ? `사람 판정 ${r.manual}` : `시나리오 없는 ${r.manual}개는 To do 로 남김`
   el.textContent = `이번 실행: ${r.count}개 (시나리오 ${r.withScenario} · ${manualNote}) / 전체 ${r.total}개`
+    + (r.excluded ? ` · ${r.appColumn} 적용 대상 아님 ${r.excluded}개 제외` : '')
     + (o.scope === 'custom' && !o.picked.length ? ' — 항목 보기에서 실행할 항목을 골라 주세요' : '')
 }
 

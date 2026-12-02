@@ -1595,8 +1595,11 @@ function qaSelection({ appId, variantId, scope, picked, keepPriority }) {
   if (!checklist) return { ok: false, message: '체크리스트를 먼저 가져와 주세요' }
   const { scenarios } = loadQaScenarios(appId)
   const latest = qaResults.latestResults(loadQaRuns(), { appId, variantId })
-  const items = qaResults.selectItems({ items: checklist.items, scenarios, latest, scope, picked, keepPriority, variantId })
-  return { ok: true, checklist, scenarios, latest, items }
+  // 기준표 적용 체크로 이 타입에 해당하지 않는 항목은 뺀다 (체크리스트에 적용 정보가 없으면 거르지 않는다)
+  const appColumn = qaApps.findVariant(appId, variantId)?.sheetColumn || null
+  const items = qaResults.selectItems({ items: checklist.items, scenarios, latest, scope, picked, keepPriority, variantId, appColumn })
+  const excluded = appColumn ? checklist.items.filter(i => qaChecklist.appliesTo(i, appColumn) === false).length : 0
+  return { ok: true, checklist, scenarios, latest, items, appColumn, excluded }
 }
 
 ipcMain.handle('qa:run-preview', (_, opts = {}) => {
@@ -1605,6 +1608,7 @@ ipcMain.handle('qa:run-preview', (_, opts = {}) => {
   const withScenario = s.items.filter(i => s.scenarios.has(i.id)).length
   return {
     ok: true, count: s.items.length, withScenario, manual: s.items.length - withScenario, total: s.checklist.items.length,
+    excluded: s.excluded, appColumn: s.appColumn,
     latest: s.latest,
   }
 })
@@ -1692,7 +1696,7 @@ ipcMain.handle('qa:run', async (_, opts = {}) => {
       roles,
       scenarios: sel.scenarios,
       procedures: loadQaScenarios(app0.id).procedures,
-      options: { manualForUnscripted: opts.manualForUnscripted !== false },
+      options: { manualForUnscripted: opts.manualForUnscripted !== false, appColumn: sel.appColumn },
       hooks: {
         progress: e => qaSend('qa:progress', { runId, ...e }),
         ask: req => new Promise(resolve => {

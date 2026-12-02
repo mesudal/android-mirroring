@@ -18,7 +18,7 @@
 
 const qx = require('./qa-xml')
 const { expandSteps, bindStep } = require('./qa-scenario')
-const { isIosOnly } = require('./qa-checklist')
+const { isIosOnly, appliesTo, execKind } = require('./qa-checklist')
 
 const DEFAULT_TIMEOUT = { visible: 10000, gone: 3000, poll: 5000 }
 const ACTION_SETTLE_MS = 300     // 동작 뒤 화면이 바뀔 틈. 판정 단계는 어차피 기다리며 다시 본다
@@ -330,6 +330,10 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
     progress({ type: 'item-start', itemId: item.id, phase, title: item.title })
 
     if (isIosOnly(item)) return done('Skipped', 'iOS 전용 항목')
+    // 기준표 적용 체크: 이 앱(역할 A 의 타입)에서 테스트하는 항목이 아니면 건너뛴다
+    if (appliesTo(item, opts.appColumn) === false) return done('Skipped', `${opts.appColumn} 적용 대상이 아닌 항목`)
+    const kind = execKind(item)
+    if (kind === 'na') return done('Skipped', '실행 방식: 해당 없음')
     const dut = roles.A
     const sc0 = scenarios.get(item.id)
     let sc = sc0
@@ -363,9 +367,18 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
         reason = `사전 조건 실패: ${preR.message}`
       } else {
         let steps = expandSteps(sc.steps || [], procedures)
-        // 사람 판정 항목인데 묻는 단계가 없으면 마지막에 기대 결과로 묻는다
-        if (res.mode === 'manual' && !JSON.stringify(steps).includes('"do":"ask"')) {
-          steps = [...steps, { do: 'ask', message: item.expected ? `기대 결과: ${item.expected}` : (item.title || item.id) }]
+        const has = name => JSON.stringify(steps).includes(`"do":"${name}"`)
+        const task = String(item.humanTask || '').trim()
+        // 기준표 실행 방식이 "개입" 인데 시나리오에 사람에게 맡기는 단계가 없으면, 시작 전에 "사람이 할 일" 을 띄운다
+        if (sc0 && kind === 'intervene' && task && !has('prompt') && !has('ask')) {
+          steps = [{ do: 'prompt', message: `사람이 할 일: ${task}` }, ...steps]
+        }
+        // 사람 판정 항목(시나리오 없음·manual·기준표 "사람 판정")인데 묻는 단계가 없으면 마지막에 기대 결과로 묻는다
+        if ((res.mode === 'manual' || kind === 'judge') && !has('ask')) {
+          const lines = []
+          if (res.mode === 'manual' && task) lines.push(`사람이 할 일: ${task}`)
+          lines.push(item.expected ? `기대 결과: ${item.expected}` : (item.title || item.id))
+          steps = [...steps, { do: 'ask', message: lines.join('\n') }]
         }
         const r = await runSeq(steps, ctx, 'steps')
         if (!r.ok) { status = 'Fail'; reason = r.message }
@@ -604,6 +617,36 @@ if (require.main === module) {
     assert.ok(/계정|값이 없습니다/.test(by('NO_ACCOUNT').reason), by('NO_ACCOUNT').reason)
     assert.strictEqual(by('UNSCRIPTED').status, 'Pass', '시나리오 없는 항목은 사람 판정 (기본 응답 Pass)')
     assert.strictEqual(by('UNSCRIPTED').mode, 'manual')
+
+    // ── 기준표 적용 체크 · 실행 방식 ──
+    {
+      const A2 = fakeDevice('A', { screens, start: 'consent', transitions: { 동의하기: 'login' } })
+      const sc2 = new Map([...scenarios,
+        ['INTERVENE', { id: 'INTERVENE', roles: ['A'], pre: [], steps: [{ dev: 'A', expect: 'appRunning' }], teardown: [] }],
+        ['JUDGE', { id: 'JUDGE', roles: ['A'], pre: [], steps: [{ dev: 'A', expect: 'appRunning' }], teardown: [] }],
+      ])
+      const before = asks.length
+      const r = await mk({ A: A2 }, { scenarios: sc2, options: { appColumn: 'AOS 무료' } }).run({ items: [
+        { id: 'NOT_MINE', targets: ['AOS 단체 관리자', 'iOS 단체 관리자'] },
+        { id: 'NA', targets: ['AOS 무료'], execMode: '해당 없음' },
+        { id: 'INTERVENE', targets: ['AOS 무료'], execMode: '개입', humanTask: '담당자에게 공지 등록 요청' },
+        { id: 'JUDGE', targets: ['AOS 무료'], execMode: '사람 판정', expected: '소리가 커진다' },
+        { id: 'MANUAL_T', targets: ['AOS 무료'], execMode: '수동', humanTask: '블루투스 이어폰 연결', expected: '이어폰으로 들린다' },
+        { id: 'UNKNOWN_T', targets: null, title: '대상 정보 없음' },
+      ] })
+      const b2 = id => r.items.find(i => i.id === id)
+      assert.strictEqual(b2('NOT_MINE').status, 'Skipped', '적용 체크가 없는 앱은 건너뛴다')
+      assert.ok(b2('NOT_MINE').reason.includes('AOS 무료'))
+      assert.strictEqual(b2('NA').status, 'Skipped')
+      assert.strictEqual(b2('INTERVENE').status, 'Pass')
+      assert.strictEqual(b2('JUDGE').status, 'Pass')
+      assert.strictEqual(b2('UNKNOWN_T').status, 'Pass', '적용 정보가 없으면 거르지 않는다 (사람 판정)')
+      const got = asks.slice(before)
+      assert.deepStrictEqual(got.map(a => a.kind), ['prompt', 'ask', 'ask', 'ask'], JSON.stringify(got))
+      assert.ok(got[0].message.includes('담당자에게 공지 등록 요청'), '개입: 사람이 할 일을 먼저 띄운다')
+      assert.ok(got[1].message.includes('소리가 커진다'), '사람 판정: 조작 뒤 기대 결과로 묻는다')
+      assert.ok(got[2].message.includes('블루투스 이어폰 연결') && got[2].message.includes('이어폰으로 들린다'), '수동: 할 일 + 기대 결과')
+    }
     const unscriptedAsk = asks.find(a => a.itemId === 'UNSCRIPTED')
     assert.ok(unscriptedAsk && unscriptedAsk.message.includes('진동이 1회') && unscriptedAsk.detail.expected === '진동이 1회 울린다', '체크리스트 문구를 보여 준다')
     assert.ok(!JSON.stringify(r1).includes('"pw"'), '비밀번호가 결과에 남지 않는다')
