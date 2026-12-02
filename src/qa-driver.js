@@ -173,6 +173,24 @@ function createDriver(opts) {
     }
   }
 
+  // 사라질 때까지 기다린다 (waitGone 은 "그동안 한 번도 안 보임" 이라 조작 직후의 사라짐 확인에는 못 쓴다).
+  // 덤프가 계속 실패하면 판정 불가로 실패 처리한다.
+  async function waitDisappear(sel, { timeout = 10000, interval = 500 } = {}) {
+    const bad = qx.selectorError(sel)
+    if (bad) return { ok: false, message: bad }
+    const until = Date.now() + timeout
+    let last = null
+    for (;;) {
+      const d = await dump({ windows: !!sel.anyWindow })
+      if (d.ok && !qx.find(d.nodes, sel)) return { ok: true, message: '' }
+      last = d
+      if (Date.now() + interval >= until) break
+      await sleep(interval)
+    }
+    if (!last.ok) return last
+    return { ok: false, message: `${timeout}ms 안에 사라지지 않음: ${qx.describeSelector(sel)}`, nodes: last.nodes, xml: last.xml }
+  }
+
   // 셀렉터 → 좌표. xy 는 덤프 없이 해상도만으로 계산한다(타이밍 항목용).
   async function locate(sel, waitOpts) {
     const bad = qx.selectorError(sel)
@@ -380,7 +398,7 @@ function createDriver(opts) {
 
   return {
     serial, exec, shell, sdk,
-    dump, screenSize, find, waitFor, waitGone, locate, scrollFind,
+    dump, screenSize, find, waitFor, waitGone, waitDisappear, locate, scrollFind,
     tap, tapAt, longPress, longPressAt, swipe, type, key, screenshot,
     launch, stop, clearData, appRunning, currentActivity, audioPlaying,
     network, permission, overlay, batteryWhitelist, location, notifications,

@@ -120,7 +120,7 @@ QA 탭에서 체크리스트를 가져와 항목을 차례로 실행하고, 회�
 ```
 
 - 동작: `tap` `longPress` `tapAt` `swipe` `scrollTo` `type` `key` `launch` `stop` `clearData` `sleep` `adb` `network` `screenOff` `screenOn` `openNotifications` `closeNotifications` `permission` `overlay` `location` `snapshot`
-- 판정: `visible` `gone` `activity` `appRunning` `appNotRunning` `audioPlaying` `audioSilent` `count` `sameAsSnapshot`
+- 판정: `visible` `gone`(그동안 한 번도 안 보임) `disappears`(곧 사라짐) `activity` `appRunning` `appNotRunning` `audioPlaying` `audioSilent` `count` `sameAsSnapshot`
 - 값 저장: `save`(찾은 글자를 `$var.이름` 으로 — 채널명·닉네임처럼 단체마다 다른 값)
 - 흐름: `parallel`(동시에), `prompt`(사람 확인 후 계속), `ask`(사람 판정), `use`(공통 절차). `"optional": true` 단계는 안 나와도 건너뜁니다
 - 셀렉터: `text` `textContains` `textMatches` `desc` `id` `class` `index` `checked` `clickable` `xy` `at` `anyWindow` (제로톡은 글자가 설명(content-desc)으로 와서 `text` 계열이 둘 다 봅니다. `at: [가로, 세로]` 는 찾은 요소 안 비율 위치를 누릅니다 — 글자와 체크박스가 한 요소인 약관 동의 등)

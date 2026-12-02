@@ -63,7 +63,8 @@ const ACTIONS = {
 // 판정
 const EXPECTS = {
   visible: s => needSel(s) || optNum(s, 'timeout'),
-  gone: s => needSel(s) || optNum(s, 'timeout'),
+  gone: s => needSel(s) || optNum(s, 'timeout'),          // 제한 시간 동안 한 번도 안 보임
+  disappears: s => needSel(s) || optNum(s, 'timeout'),    // 제한 시간 안에 사라짐 (조작 직후 확인)
   activity: s => (typeof s.contains === 'string' && s.contains ? optNum(s, 'timeout') : 'contains 가 필요합니다'),
   appRunning: s => optNum(s, 'timeout'),
   appNotRunning: s => optNum(s, 'timeout'),

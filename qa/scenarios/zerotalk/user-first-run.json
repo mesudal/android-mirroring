@@ -1163,7 +1163,7 @@
         },
         {
           "dev": "A",
-          "expect": "gone",
+          "expect": "disappears",
           "sel": {
             "textContains": "기입한 E-mail"
           },
@@ -1234,7 +1234,7 @@
         },
         {
           "dev": "A",
-          "expect": "gone",
+          "expect": "disappears",
           "sel": {
             "text": "전화번호로 로그인"
           },

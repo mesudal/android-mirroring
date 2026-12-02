@@ -219,6 +219,10 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
         const r = await d.waitGone(s.sel, { timeout: s.timeout ?? DEFAULT_TIMEOUT.gone })
         return { ok: !!r.ok, message: r.ok ? `안 보임: ${qx.describeSelector(s.sel)}` : r.message }
       }
+      case 'disappears': {
+        const r = await d.waitDisappear(s.sel, waitOpts)
+        return { ok: !!r.ok, message: r.ok ? `사라짐: ${qx.describeSelector(s.sel)}` : r.message }
+      }
       case 'activity': {
         const r = await poll(async () => {
           const a = await d.currentActivity()
@@ -530,6 +534,7 @@ if (require.main === module) {
       async dump() { return { ok: true, xml: `<hierarchy>${st.screen}</hierarchy>`, nodes: nodes() } },
       async waitFor(sel) { const n = find(sel); return n ? { ok: true, node: n } : { ok: false, message: `요소 없음: ${qx.describeSelector(sel)}` } },
       async waitGone(sel) { return find(sel) ? { ok: false, message: '보이면 안 되는 요소' } : { ok: true } },
+      async waitDisappear(sel) { return find(sel) ? { ok: false, message: '사라지지 않음' } : { ok: true } },
       async tap(sel) {
         const n = find(sel)
         if (!n) return { ok: false, message: `요소 없음: ${qx.describeSelector(sel)}` }
@@ -613,6 +618,7 @@ if (require.main === module) {
       CRASH: { id: 'CRASH', roles: ['A'], pre: [], steps: [{ dev: 'A', do: 'tap', sel: { text: '동의하기' } }], teardown: [] },
       SEMI: { id: 'SEMI', mode: 'semi', roles: ['A'], pre: [], steps: [{ do: 'prompt', message: '관리자 페이지에서 재시작 요청을 보내 주세요' }, { dev: 'A', expect: 'appRunning' }], teardown: [] },
       COUNT: { id: 'COUNT', roles: ['A'], pre: [], steps: [{ dev: 'A', expect: 'count', sel: { class: 'Button' }, op: '>=', value: 3 }], teardown: [] },
+      DISAPPEAR: { id: 'DISAPPEAR', roles: ['A'], pre: [], steps: [{ dev: 'A', do: 'tap', sel: { text: '동의하기' } }, { dev: 'A', expect: 'disappears', sel: { text: '동의하기' } }, { dev: 'A', expect: 'disappears', sel: { text: '로그인' }, timeout: 10 }], teardown: [] },
       SAVE: {
         id: 'SAVE', roles: ['A', 'B'], pre: [],
         steps: [{ dev: 'A', do: 'save', name: 'ch', sel: { textMatches: '^채널 ' }, match: '^채널 (.+)$' }, { dev: 'B', expect: 'visible', sel: { text: '채널 $var.ch' } }],
@@ -708,6 +714,10 @@ if (require.main === module) {
     const A2 = fakeDevice('A', { screens, start: 'main', crashOnTap: '' })
     const B2 = fakeDevice('B', { screens, start: 'main' })
     const r2 = await mk({ A: A2, B: B2 }, { scenarios, procedures }).run({ items: [{ id: 'TWO_DEV' }, { id: 'COUNT' }] })
+    // disappears — 조작 뒤 사라지면 통과, 남아 있으면 실패
+    const rDis = await mk({ A: fakeDevice('A', { screens, start: 'consent', transitions: { 동의하기: 'login' } }) }, { scenarios, procedures }).run({ items: [{ id: 'DISAPPEAR' }] })
+    assert.strictEqual(rDis.items[0].status, 'Fail', '남아 있는 요소는 실패')
+    assert.ok(rDis.items[0].steps.some(st => /사라짐: text="동의하기"/.test(st.message || '')), '사라진 요소는 통과')
     // save — A 화면에서 읽은 채널명을 B 판정에 쓴다. 정규식이 안 맞으면 실패
     const rSave = await mk({ A: fakeDevice('A', { screens, start: 'main' }), B: fakeDevice('B', { screens, start: 'main' }) }, { scenarios, procedures }).run({ items: [{ id: 'SAVE' }, { id: 'SAVE_MISS' }] })
     assert.deepStrictEqual(rSave.items.map(i => i.status), ['Pass', 'Fail'], 'save 로 저장한 값을 다른 기기 판정에 쓴다')

@@ -3,6 +3,8 @@
   "procedures": {
     "메인 화면": [
       { "dev": "$dev", "do": "launch" },
+      { "dev": "$dev", "do": "tap", "sel": { "text": "뒤로", "class": "Button" }, "timeout": 1500, "optional": true },
+      { "dev": "$dev", "do": "tap", "sel": { "text": "뒤로", "class": "Button" }, "timeout": 1500, "optional": true },
       { "dev": "$dev", "do": "tap", "sel": { "text": "확인", "class": "Button" }, "timeout": 4000, "optional": true },
       { "dev": "$dev", "do": "tap", "sel": { "text": "탭 2개 중 1번째" }, "timeout": 3000, "optional": true },
       { "dev": "$dev", "expect": "visible", "sel": { "text": "눌러서 말하기" }, "timeout": 20000 }
