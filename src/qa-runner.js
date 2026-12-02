@@ -82,7 +82,7 @@ function compare(op, a, b) {
 //   installApk(kind) → Promise<{ ok, message, skipped }>   kind = 'base' | 'update'
 // }
 function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options = {} }) {
-  const opts = { manualForUnscripted: true, settleMs: ACTION_SETTLE_MS, pollMs: 700, ...options }
+  const opts = { manualForUnscripted: true, launchUnscripted: true, settleMs: ACTION_SETTLE_MS, pollMs: 700, ...options }
   const progress = e => { try { hooks.progress?.(e) } catch { } }
   let stopped = false
   let inTeardown = false   // teardown 중에는 멈춤 요청이 와도 끝까지 돌린다 (되돌리기를 반만 하면 기기가 이상한 상태로 남는다)
@@ -347,6 +347,16 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
     const missing = (sc.roles || ['A']).filter(r => !roles[r])
     if (missing.length) return done('Blocked', `기기 부족: 역할 ${missing.join('·')} 에 기기가 배정되지 않았습니다`)
 
+    // 시나리오 없는 항목: 사람이 바로 판정할 수 있게 역할 A 기기에서 대상 앱을 앞으로 띄운다.
+    // 데이터는 지우지 않는다(이미 켜져 있으면 그 화면 그대로 앞으로 온다). 실패해도 판정은 그대로 진행한다.
+    if (!sc0 && opts.launchUnscripted && dut?.pkg) {
+      try {
+        const l = await dut.driver.launch(dut.pkg)
+        if (!l?.ok) res.notes.push(`앱을 앞으로 띄우지 못했습니다: ${l?.message || dut.pkg}`)
+        else if (opts.settleMs) await sleep(opts.settleMs)
+      } catch (e) { res.notes.push(`앱을 앞으로 띄우지 못했습니다: ${e.message}`) }
+    }
+
     const usedRoles = sc.roles || ['A']
     const ctx = {
       item, log: res.steps, vars: {}, netOff: {}, answerNote: '', skipped: '',
@@ -494,7 +504,7 @@ if (require.main === module) {
 
   // 화면 = 글자 목록. tap 하면 transitions[글자] 로 화면이 바뀐다.
   function fakeDevice(name, { screens, start, transitions = {}, crashOnTap = '' } = {}) {
-    const st = { screen: start, net: true, taps: [], typed: [], shell: [], keys: [], running: true, playing: false, logs: [], screenshots: 0 }
+    const st = { screen: start, net: true, taps: [], typed: [], shell: [], keys: [], running: true, playing: false, logs: [], screenshots: 0, launches: 0 }
     const node = l => ({ text: l, desc: '', label: l, id: '', cls: 'android.widget.Button', visible: true, enabled: true, checked: false, clickable: true, cx: 10, cy: 10, bounds: { x1: 0, y1: 0, x2: 20, y2: 20 } })
     const nodes = () => (screens[st.screen] || []).map(node)
     const find = sel => qx.find(nodes(), sel)
@@ -516,7 +526,7 @@ if (require.main === module) {
       async key(k) { st.keys.push(k); return { ok: true } },
       async shell(c) { st.shell.push(c); return { ok: true, out: '' } },
       async network(on) { st.net = on; return { ok: true } },
-      async launch() { st.running = true; return { ok: true } },
+      async launch() { st.running = true; st.launches++; return { ok: true } },
       async stop() { st.running = false; return { ok: true } },
       async clearData() { return { ok: true } },
       async appRunning() { return { ok: true, running: st.running } },
@@ -617,6 +627,17 @@ if (require.main === module) {
     assert.ok(/계정|값이 없습니다/.test(by('NO_ACCOUNT').reason), by('NO_ACCOUNT').reason)
     assert.strictEqual(by('UNSCRIPTED').status, 'Pass', '시나리오 없는 항목은 사람 판정 (기본 응답 Pass)')
     assert.strictEqual(by('UNSCRIPTED').mode, 'manual')
+    assert.strictEqual(A.st.launches, 1, '시나리오 없는 항목은 판정 전에 앱을 앞으로 띄운다 (시나리오 있는 항목은 띄우지 않는다)')
+    {
+      const A3 = fakeDevice('A', { screens, start: 'main' })
+      A3.launch = async () => ({ ok: false, message: '실행 실패' })
+      const r = await mk({ A: A3 }, { scenarios: new Map() }).run({ items: [{ id: 'U2', expected: '보인다' }] })
+      assert.strictEqual(r.items[0].status, 'Pass', '앱을 못 띄워도 사람 판정은 진행한다')
+      assert.ok(r.items[0].notes.some(n => n.includes('앞으로 띄우지 못했습니다')))
+      const A4 = fakeDevice('A', { screens, start: 'main' })
+      await mk({ A: A4 }, { scenarios: new Map(), options: { launchUnscripted: false } }).run({ items: [{ id: 'U3' }] })
+      assert.strictEqual(A4.st.launches, 0, 'launchUnscripted: false 면 띄우지 않는다')
+    }
 
     // ── 기준표 적용 체크 · 실행 방식 ──
     {
