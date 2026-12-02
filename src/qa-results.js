@@ -5,7 +5,60 @@
 // 지난 결과로 쓴다. 2차를 Fail 만 골라 돌리면 Pass 항목은 2차에 없으므로, 회차 단위가 아니라
 // 항목 단위로 최근 결과를 찾아야 한다.
 
-const { appliesTo, execKind } = require('./qa-checklist')
+const { appliesTo, execKind, itemTags, gradeKind } = require('./qa-checklist')
+
+// ── 변경 기반 실행 범위 ──
+// 이번 업데이트에서 바뀐 기능 태그를 고르면:
+//   changed  그 태그가 붙은 항목 (바뀐 기능 자체)
+//   related  그 항목들과 태그를 하나라도 공유하는 항목 (영향받을 수 있는 기능 — A-1 이 바뀌면 A)
+//   smoke    등급 "필수" 항목 (업데이트마다 늘 도는 기본 점검)
+//   failed   지난 Fail·Blocked (수정됐는지 확인)
+// 반환: Map(id → 사유). 사유는 위 순서로 먼저 걸린 것 하나.
+function changedPlan({ items, changedTags = [], related = true, latest = {} }) {
+  const wanted = new Set(changedTags.map(t => String(t).trim()).filter(Boolean))
+  const plan = new Map()
+  if (!wanted.size) return plan
+  const direct = (items || []).filter(it => itemTags(it).some(t => wanted.has(t)))
+  for (const it of direct) plan.set(it.id, 'changed')
+  if (related) {
+    // 바뀐 태그 자신은 빼고, 바뀐 항목들에 함께 붙은 태그로 넓힌다
+    const near = new Set(direct.flatMap(itemTags).filter(t => !wanted.has(t)))
+    for (const it of items || []) if (!plan.has(it.id) && itemTags(it).some(t => near.has(t))) plan.set(it.id, 'related')
+  }
+  for (const it of items || []) if (!plan.has(it.id) && gradeKind(it) === 'smoke') plan.set(it.id, 'smoke')
+  for (const it of items || []) {
+    const st = latest[it.id]?.status
+    if (!plan.has(it.id) && (st === 'Fail' || st === 'Blocked')) plan.set(it.id, 'failed')
+  }
+  return plan
+}
+
+// 체크리스트의 기능 태그 목록 (항목 수 많은 순 → 이름순). 화면의 태그 고르기용.
+function allTags(items) {
+  const n = new Map()
+  for (const it of items || []) for (const t of itemTags(it)) n.set(t, (n.get(t) || 0) + 1)
+  return [...n].map(([tag, count]) => ({ tag, count })).sort((a, b) => a.tag.localeCompare(b.tag, 'ko'))
+}
+
+// 회차 결과를 기능 태그로 묶어 실패가 몰린 기능을 보여 준다 (원인 범위 좁히기).
+// 반환: [{ tag, fail, total, ids }] — 실패가 있는 태그만, 실패 많은 순.
+function tagFailureSummary(runItems, checklistItems) {
+  const byId = new Map((checklistItems || []).map(i => [i.id, i]))
+  const agg = new Map()
+  for (const r of runItems || []) {
+    if (r.phase === 'before' || r.status === 'Skipped' || r.status === 'To do') continue
+    const item = byId.get(r.id)
+    if (!item) continue
+    const bad = r.status === 'Fail' || r.status === 'Blocked'
+    for (const t of itemTags(item)) {
+      const a = agg.get(t) || { tag: t, fail: 0, total: 0, ids: [] }
+      a.total++
+      if (bad) { a.fail++; a.ids.push(r.id) }
+      agg.set(t, a)
+    }
+  }
+  return [...agg.values()].filter(a => a.fail).sort((a, b) => b.fail - a.fail || b.fail / b.total - a.fail / a.total || a.tag.localeCompare(b.tag, 'ko'))
+}
 
 const STATUSES = ['Pass', 'Fail', 'Blocked', 'Skipped', 'To do']
 
@@ -47,11 +100,16 @@ function latestResults(runs, { appId, variantId, before = Infinity } = {}) {
 //          'failed'  — 지난 Fail·Blocked 만 (수정 확인만 빠르게)
 //          'all'     — 전부
 //          'custom'  — picked 에 든 것만
-//   keepPriority: 숫자면, 지난 Pass 인 수동 항목이라도 중요도가 이 값 이상이면 포함 ('default' 에서만)
+//          'changed' — 바뀐 기능 + 연관 + 필수 + 지난 실패 (changedPlan)
+//          'graded'  — 기준표 등급 칸에 값(필수·회귀·전체)이 있는 항목만 (사용자가 고른 묶음만 시험할 때)
+//   keepSmoke: true 면, 지난 Pass 인 사람 판정 항목이라도 등급 "필수" 는 포함 ('default' 에서만).
+//              기준표에서 중요도 열을 지우고 등급으로 합쳤다 (2026-12-02)
 //   appColumn: 기준표 적용 체크 열 이름(예: 'AOS 무료'). 주면 이 앱에 체크되지 않은 항목은 어느 범위에서도 뺀다
 // 반환: 체크리스트 순서를 지킨 항목 배열
-function selectItems({ items, scenarios, latest = {}, scope = 'default', picked = [], keepPriority = null, variantId = null, appColumn = null }) {
+function selectItems({ items, scenarios, latest = {}, scope = 'default', picked = [], keepSmoke = false, variantId = null, appColumn = null, changedTags = [], related = true }) {
   const pickedSet = new Set(picked)
+  const mine = (items || []).filter(it => appliesTo(it, appColumn) !== false)
+  const plan = scope === 'changed' ? changedPlan({ items: mine, changedTags, related, latest }) : null
   // 사람 시간이 들지 않는 항목: 자동 시나리오가 있고, 기준표 실행 방식이 개입·사람 판정·수동이 아닌 것
   const isAuto = it => {
     const sc = scenarios?.get ? scenarios.get(it.id) : scenarios?.[it.id]
@@ -59,18 +117,19 @@ function selectItems({ items, scenarios, latest = {}, scope = 'default', picked 
     if (['intervene', 'judge', 'manual'].includes(execKind(it))) return false
     return !variantId || !sc.variants || sc.variants.includes(variantId)
   }
-  return (items || []).filter(it => {
-    if (appliesTo(it, appColumn) === false) return false
+  return mine.filter(it => {
     const prev = latest[it.id]?.status
     switch (scope) {
       case 'all': return true
+      case 'changed': return plan.has(it.id)
+      case 'graded': return !!String(it.grade || '').trim()
       case 'custom': return pickedSet.has(it.id)
       case 'failed': return prev === 'Fail' || prev === 'Blocked'
       default: {
         if (!prev || prev === 'Fail' || prev === 'Blocked') return true
         if (prev === 'Skipped') return false            // iOS 전용·대상 아님 — 다시 돌려도 같다
         if (isAuto(it)) return true                  // 자동은 사람 시간이 안 드니 다시 돌린다 (회귀 확인)
-        return keepPriority != null && it.priority != null && it.priority >= keepPriority
+        return !!keepSmoke && gradeKind(it) === 'smoke'
       }
     }
   })
@@ -110,7 +169,7 @@ function toSheetCsv(checklistItems, runItems, latest = {}) {
   return '﻿' + lines.join('\r\n') + '\r\n'    // 엑셀·시트가 UTF-8 로 읽게 BOM
 }
 
-module.exports = { STATUSES, classifyChange, latestResults, selectItems, summarize, toSheetCsv }
+module.exports = { STATUSES, classifyChange, latestResults, selectItems, summarize, toSheetCsv, changedPlan, allTags, tagFailureSummary }
 
 // ── 자가진단 ────────────────────────────────────────────────────
 if (require.main === module) {
@@ -149,8 +208,8 @@ if (require.main === module) {
 
   // 실행 범위
   const items = [
-    { id: 'A1', priority: 5 }, { id: 'A2', priority: 3 }, { id: 'A3', priority: 3 },
-    { id: 'A4', priority: 1 }, { id: 'A5', priority: 1 }, { id: 'A6', priority: 1 }, { id: 'A7', priority: 2 },
+    { id: 'A1', grade: '필수' }, { id: 'A2' }, { id: 'A3', grade: '필수' },
+    { id: 'A4' }, { id: 'A5' }, { id: 'A6' }, { id: 'A7', grade: '회귀' },
   ]
   const scenarios = new Map([
     ['A1', { mode: 'manual' }], ['A2', { mode: 'auto' }], ['A3', { mode: 'auto' }],
@@ -159,7 +218,8 @@ if (require.main === module) {
   const prev = { A1: { status: 'Pass' }, A2: { status: 'Fail' }, A3: { status: 'Pass' }, A4: { status: 'Skipped' }, A5: { status: 'Blocked' }, A7: { status: 'Pass' } }
   const ids = o => selectItems({ items, scenarios, latest: prev, variantId: 'free', ...o }).map(i => i.id)
   assert.deepStrictEqual(ids({}), ['A2', 'A3', 'A5', 'A6'], '기본: Fail·Blocked + 자동 + 처음 — Pass 수동(A1)·Skipped(A4)·이 타입 대상 아닌 자동(A7) 제외')
-  assert.deepStrictEqual(ids({ keepPriority: 5 }), ['A1', 'A2', 'A3', 'A5', 'A6'], '중요도 5 수동 항목은 포함')
+  assert.deepStrictEqual(ids({ keepSmoke: true }), ['A1', 'A2', 'A3', 'A5', 'A6'], '필수 등급인 사람 판정 항목(A1)은 포함')
+  assert.deepStrictEqual(ids({ scope: 'graded' }), ['A1', 'A3', 'A7'], '등급 칸에 값이 있는 항목만 (지난 결과와 무관)')
   assert.deepStrictEqual(ids({ scope: 'failed' }), ['A2', 'A5'])
   assert.deepStrictEqual(ids({ scope: 'all' }).length, 7)
   assert.deepStrictEqual(ids({ scope: 'custom', picked: ['A6', 'A1'] }), ['A1', 'A6'], '체크리스트 순서 유지')
@@ -176,6 +236,36 @@ if (require.main === module) {
   assert.deepStrictEqual(tIds({ scope: 'all' }), ['T1', 'T3', 'T4'], '이 앱에 체크 안 된 T2 는 전부 범위에서도 빠진다 (모르는 T3 는 둔다)')
   assert.deepStrictEqual(tIds({}), ['T1'], '기본: 지난 Pass 인 개입 항목(T4)은 자동 시나리오가 있어도 사람 시간이 드니 뺀다')
   assert.deepStrictEqual(tIds({ scope: 'custom', picked: ['T2', 'T3'] }), ['T3'])
+
+  // 변경 기반 범위: A-1(AC. 공지사항)이 바뀌면 A(앱 실행) 전체 + 필수 + 지난 실패
+  const cItems = [
+    { id: 'AA1', major: 'A. 앱 실행', minor: 'AA. 권한' },
+    { id: 'AC1', major: 'A. 앱 실행', minor: 'AC. 공지사항' },
+    { id: 'BA1', major: 'B. 로그인', minor: 'BA. 무료', grade: '필수' },
+    { id: 'CA1', major: 'C. 송수신', minor: 'CA. PTT' },
+    { id: 'CB1', major: 'C. 송수신', minor: 'CB. 관리자', tags: ['PTT', '관리자'] },
+    { id: 'DA1', major: 'D. 채널', minor: 'DA. 목록' },
+    { id: 'XX1', major: 'X. 관리자', minor: 'XA. 관리자', targets: ['AOS 단체 관리자'] },
+  ]
+  const plan = changedPlan({ items: cItems, changedTags: ['AC. 공지사항'], latest: { DA1: { status: 'Fail' } } })
+  assert.deepStrictEqual([...plan], [['AC1', 'changed'], ['AA1', 'related'], ['BA1', 'smoke'], ['DA1', 'failed']])
+  assert.deepStrictEqual([...changedPlan({ items: cItems, changedTags: ['AC. 공지사항'], related: false })], [['AC1', 'changed'], ['BA1', 'smoke']], '연관 끄기')
+  assert.deepStrictEqual([...changedPlan({ items: cItems, changedTags: ['PTT'] })].map(([id]) => id), ['CB1', 'BA1'], '명시 태그: 관리자 태그는 공유 항목이 없다')
+  assert.strictEqual(changedPlan({ items: cItems, changedTags: [] }).size, 0, '태그를 안 고르면 비어 있다')
+  const cIds = o => selectItems({ items: cItems, scenarios: new Map(), scope: 'changed', appColumn: 'AOS 무료', ...o }).map(i => i.id)
+  assert.deepStrictEqual(cIds({ changedTags: ['XA. 관리자'] }), ['BA1'], '이 앱 대상 아닌 항목은 바뀐 태그여도 빠진다')
+  assert.deepStrictEqual(cIds({ changedTags: ['AC. 공지사항'] }), ['AA1', 'AC1', 'BA1'], '체크리스트 순서')
+  assert.ok(allTags(cItems).some(t => t.tag === 'A. 앱 실행' && t.count === 2))
+  assert.ok(allTags(cItems).some(t => t.tag === 'PTT' && t.count === 1))
+
+  // 기능별 실패 묶음
+  const fs1 = tagFailureSummary([
+    { id: 'AA1', status: 'Fail' }, { id: 'AC1', status: 'Fail' }, { id: 'BA1', status: 'Pass' },
+    { id: 'CA1', status: 'Blocked' }, { id: 'DA1', status: 'Skipped' }, { id: 'AA1', status: 'Fail', phase: 'before' },
+  ], cItems)
+  assert.deepStrictEqual(fs1[0], { tag: 'A. 앱 실행', fail: 2, total: 2, ids: ['AA1', 'AC1'] }, '실패가 몰린 기능이 맨 위')
+  assert.ok(!fs1.some(a => a.tag === 'B. 로그인'), '실패 없는 기능은 빼고')
+  assert.ok(fs1.some(a => a.tag === 'CA. PTT' && a.fail === 1))
 
   // 요약
   const s = summarize([

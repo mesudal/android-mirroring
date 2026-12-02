@@ -1432,7 +1432,8 @@ function loadQaChecklist(appId) {
 
 ipcMain.handle('qa:checklist', (_, appId) => {
   const c = loadQaChecklist(appId)
-  return c ? { ok: true, checklist: c } : { ok: true, checklist: null }
+  // tags: 변경 기반 실행 범위에서 고를 기능 태그 목록 (렌더러는 모듈을 못 써서 여기서 계산한다)
+  return c ? { ok: true, checklist: { ...c, tags: qaResults.allTags(c.items) } } : { ok: true, checklist: null }
 })
 
 // 시트를 CSV 로 내려받은 파일을 가져온다. 앱마다 하나 — 다시 가져오면 바꾼다.
@@ -1455,7 +1456,7 @@ ipcMain.handle('qa:checklist-import', async (_, { appId, filePath } = {}) => {
     fs.mkdirSync(QA_CHECKLISTS, { recursive: true })
     fs.writeFileSync(qaChecklistFile(appId), JSON.stringify(data, null, 2))
     logMirror(`[QA] 체크리스트 가져옴: ${path.basename(file)} — ${parsed.items.length}개 항목${parsed.warnings.length ? ` (경고 ${parsed.warnings.length})` : ''}`)
-    return { ok: true, checklist: data }
+    return { ok: true, checklist: { ...data, tags: qaResults.allTags(data.items) } }
   } catch (e) { return { ok: false, message: `체크리스트를 읽지 못했습니다: ${e?.message || e}` } }
 })
 
@@ -1533,7 +1534,13 @@ ipcMain.handle('qa:runs', (_, { appId, variantId } = {}) => ({
 ipcMain.handle('qa:run-detail', (_, runId) => {
   const dir = qaRunDir(runId)
   if (!dir) return { ok: false, message: '실행 기록 id 가 올바르지 않습니다' }
-  try { return { ok: true, run: JSON.parse(fs.readFileSync(path.join(dir, 'result.json'), 'utf8')) } } catch (e) {
+  try {
+    const run = JSON.parse(fs.readFileSync(path.join(dir, 'result.json'), 'utf8'))
+    // 실패가 몰린 기능(태그) — 지금 체크리스트의 태그로 묶는다
+    const checklist = run.app?.id ? loadQaChecklist(run.app.id) : null
+    const tagFailures = checklist ? qaResults.tagFailureSummary(run.items, checklist.items) : []
+    return { ok: true, run, tagFailures }
+  } catch (e) {
     return { ok: false, message: `실행 기록을 읽지 못했습니다: ${e.message}` }
   }
 })
@@ -1590,16 +1597,23 @@ ipcMain.handle('qa:export', async (_, runId) => {
 })
 
 // 실행 전에 이번 범위에 몇 항목이 드는지 미리 보여 준다
-function qaSelection({ appId, variantId, scope, picked, keepPriority }) {
+function qaSelection({ appId, variantId, scope, picked, keepSmoke, changedTags, related }) {
   const checklist = loadQaChecklist(appId)
   if (!checklist) return { ok: false, message: '체크리스트를 먼저 가져와 주세요' }
   const { scenarios } = loadQaScenarios(appId)
   const latest = qaResults.latestResults(loadQaRuns(), { appId, variantId })
   // 기준표 적용 체크로 이 타입에 해당하지 않는 항목은 뺀다 (체크리스트에 적용 정보가 없으면 거르지 않는다)
   const appColumn = qaApps.findVariant(appId, variantId)?.sheetColumn || null
-  const items = qaResults.selectItems({ items: checklist.items, scenarios, latest, scope, picked, keepPriority, variantId, appColumn })
+  const tags = Array.isArray(changedTags) ? changedTags.filter(t => typeof t === 'string') : []
+  const items = qaResults.selectItems({ items: checklist.items, scenarios, latest, scope, picked, keepSmoke, variantId, appColumn, changedTags: tags, related: related !== false })
   const excluded = appColumn ? checklist.items.filter(i => qaChecklist.appliesTo(i, appColumn) === false).length : 0
-  return { ok: true, checklist, scenarios, latest, items, appColumn, excluded }
+  // 변경 기반 범위면 항목마다 들어온 사유(바뀐 기능 / 연관 / 필수 / 지난 실패)
+  let reasons = null
+  if (scope === 'changed') {
+    const mine = checklist.items.filter(i => qaChecklist.appliesTo(i, appColumn) !== false)
+    reasons = Object.fromEntries(qaResults.changedPlan({ items: mine, changedTags: tags, related: related !== false, latest }))
+  }
+  return { ok: true, checklist, scenarios, latest, items, appColumn, excluded, reasons }
 }
 
 ipcMain.handle('qa:run-preview', (_, opts = {}) => {
@@ -1609,6 +1623,7 @@ ipcMain.handle('qa:run-preview', (_, opts = {}) => {
   return {
     ok: true, count: s.items.length, withScenario, manual: s.items.length - withScenario, total: s.checklist.items.length,
     excluded: s.excluded, appColumn: s.appColumn,
+    reasonCounts: s.reasons ? Object.values(s.reasons).reduce((n, r) => ({ ...n, [r]: (n[r] || 0) + 1 }), {}) : null,
     latest: s.latest,
   }
 })
@@ -1651,7 +1666,7 @@ function newRunId() {
   return id
 }
 
-// opts = { appId, roles: { A: { serial, variantId, accountKey }, ... }, scope, picked, keepPriority, update, manualForUnscripted }
+// opts = { appId, roles: { A: { serial, variantId, accountKey }, ... }, scope, picked, keepSmoke, changedTags, related, update, manualForUnscripted }
 ipcMain.handle('qa:run', async (_, opts = {}) => {
   if (qaActive) return { ok: false, message: '이미 QA 를 실행 중입니다' }
   try {
@@ -1664,8 +1679,9 @@ ipcMain.handle('qa:run', async (_, opts = {}) => {
     const serials = Object.values(roleCfg).map(r => r?.serial).filter(Boolean)
     if (new Set(serials).size !== serials.length) return { ok: false, message: '한 기기를 두 역할에 배정할 수 없습니다' }
 
-    const sel = qaSelection({ appId: app0.id, variantId: dutVariant.id, scope: opts.scope, picked: opts.picked, keepPriority: opts.keepPriority })
+    const sel = qaSelection({ appId: app0.id, variantId: dutVariant.id, scope: opts.scope, picked: opts.picked, keepSmoke: !!opts.keepSmoke, changedTags: opts.changedTags, related: opts.related })
     if (!sel.ok) return sel
+    if (opts.scope === 'changed' && !(opts.changedTags || []).length) return { ok: false, message: '이번에 바뀐 기능을 하나 이상 골라 주세요' }
     if (!sel.items.length) return { ok: false, message: '이번 범위에 실행할 항목이 없습니다' }
     if (opts.update) {
       const base = qaApkEntry(app0.id, dutVariant.id, 'base')
@@ -1734,6 +1750,7 @@ ipcMain.handle('qa:run', async (_, opts = {}) => {
         change: it.phase === 'before' ? '' : qaResults.classifyChange(sel.latest[it.id]?.status, it.status),
         prev: sel.latest[it.id] ? { status: sel.latest[it.id].status, runId: sel.latest[it.id].runId, jira: sel.latest[it.id].jira || '' } : null,
         jira: sel.latest[it.id]?.jira && it.status !== 'Pass' ? sel.latest[it.id].jira : '',
+        why: sel.reasons?.[it.id] || undefined,   // 변경 기반 범위: changed / related / smoke / failed
       }))
       const apkInfoOf = kind => {
         const e = qaApkEntry(app0.id, dutVariant.id, kind)
@@ -1746,7 +1763,11 @@ ipcMain.handle('qa:run', async (_, opts = {}) => {
         build: after.installed || before.installed || null,
         buildBefore: before.installed || null,
         update: opts.update ? { base: apkInfoOf('base'), update: apkInfoOf('update') } : null,
-        scope: { mode: opts.scope || 'default', keepPriority: opts.keepPriority ?? null, picked: opts.scope === 'custom' ? (opts.picked || []) : undefined },
+        scope: {
+          mode: opts.scope || 'default', keepSmoke: !!opts.keepSmoke, picked: opts.scope === 'custom' ? (opts.picked || []) : undefined,
+          changedTags: opts.scope === 'changed' ? (opts.changedTags || []) : undefined,
+          related: opts.scope === 'changed' ? opts.related !== false : undefined,
+        },
         devices: Object.fromEntries(Object.entries(roles).map(([k, r]) => [k, { serial: r.serial, variant: r.variantId }])),
         checklist: sel.checklist.name,
         stopped: !!out.stopped, error: error || out.message || '',

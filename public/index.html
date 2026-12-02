@@ -367,10 +367,18 @@
               <div class="ctrl-title">자동 QA 실행</div>
               <select id="qaRunScope" class="settings-input" aria-label="실행 범위" onchange="onQaRunOptionChange()">
                 <option value="default">지난 Fail·Blocked + 자동 항목 전체 (기본)</option>
+                <option value="graded">등급(필수·회귀·전체)이 적힌 항목만</option>
                 <option value="failed">지난 Fail·Blocked 만 (수정 확인)</option>
                 <option value="all">전체 항목</option>
                 <option value="custom">직접 고른 항목</option>
+                <option value="changed">바뀐 기능 + 연관 기능 + 필수 (업데이트 점검)</option>
               </select>
+              <div class="qa-changed" id="qaChangedBox" hidden>
+                <label class="qa-field-label" for="qaChangedTags">이번에 바뀐 기능 <span class="qa-hint">Ctrl/Shift 로 여러 개</span></label>
+                <select id="qaChangedTags" class="settings-input" multiple size="8" onchange="onQaRunOptionChange()"></select>
+                <label class="qa-check"><input type="checkbox" id="qaChangedRelated" checked onchange="onQaRunOptionChange()">
+                  같은 기능 묶음(연관 기능)도 함께 점검</label>
+              </div>
               <label class="qa-check"><input type="checkbox" id="qaRunUpdate" onchange="onQaRunOptionChange()">
                 업데이트 테스트로 실행 <span class="qa-hint">기존 버전 → 업데이트</span></label>
               <details class="qa-more">
@@ -378,8 +386,7 @@
                 <label class="qa-field-label" for="qaKeepPriority">지난 Pass 인 사람 판정 항목</label>
                 <select id="qaKeepPriority" class="settings-input" onchange="onQaRunOptionChange()">
                   <option value="">빼기</option>
-                  <option value="5">중요도 5 는 포함</option>
-                  <option value="4">중요도 4 이상은 포함</option>
+                  <option value="smoke">등급 필수는 포함</option>
                 </select>
                 <label class="qa-check"><input type="checkbox" id="qaManualUnscripted" checked onchange="onQaRunOptionChange()">
                   시나리오 없는 항목은 사람이 판정</label>
@@ -1023,6 +1030,7 @@
         </select>
       </div>
       <p class="qa-result-head" id="qaResultHead">—</p>
+      <p class="qa-result-head qa-result-tags" id="qaResultTags" hidden></p>
       <div class="qa-table-wrap"><table class="qa-table" id="qaResultTable"></table></div>
       <div class="qa-modal-actions">
         <button class="btn-sm" onclick="exportQaRun()"><i class="ti ti-file-export"></i>시트용 CSV 내보내기</button>
