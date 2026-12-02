@@ -25,6 +25,8 @@ const COLUMN_KEYWORDS = [
   ['note', [/비고/, /^note$/i]],
   ['execMode', [/실행\s*방식/]],
   ['humanTask', [/사람이\s*할\s*일/]],
+  ['tags', [/기능\s*태그/, /^태그$/, /^tags?$/i]],
+  ['grade', [/^등급$/, /^grade$/i]],
   ['title', [/테스트\s*항목/, /확인\s*항목/, /시험\s*항목/, /테스트\s*내용/, /^항목$/, /^제목$/, /title/i, /항목/]],
 ]
 const FILL_DOWN = ['major', 'minor', 'sub']
@@ -165,6 +167,8 @@ function parseChecklist(csvText, { name = '' } = {}) {
       targets,                       // ['AOS 무료', 'iOS 단체 사용자', …] 또는 null(알 수 없음)
       execMode: get('execMode'),     // 자동 / 개입 / 사람 판정 / 수동 / 해당 없음 (AOS)
       humanTask: get('humanTask'),
+      tags: splitTags(get('tags')),  // 기능 태그 (비어 있으면 itemTags() 가 대분류·중분류를 쓴다)
+      grade: get('grade'),           // 필수 / 회귀 / 전체
     })
   }
   if (!items.length) return { ok: false, message: '가져올 항목이 없습니다' }
@@ -179,6 +183,28 @@ function isIosOnly(item) {
   return /ios/.test(p) && !/aos|android|공통|all/.test(p)
 }
 
+// 기능 태그 칸: 쉼표·줄바꿈·가운뎃점으로 나눈다
+function splitTags(text) {
+  return [...new Set(clean(text).split(/[,\n·;]+/).map(s => s.trim()).filter(Boolean))]
+}
+
+// 항목의 기능 태그. 기능 태그 칸이 비어 있으면 대분류·중분류를 태그로 쓴다
+// (같은 중분류 = 바뀐 기능, 같은 대분류 = 영향받을 수 있는 기능).
+function itemTags(item) {
+  if (Array.isArray(item?.tags) && item.tags.length) return item.tags
+  return [item?.major, item?.minor].map(clean).filter(Boolean)
+}
+
+// 등급 칸 → 'smoke'(필수: 업데이트마다 늘 돈다) | 'regression' | 'full' | ''
+function gradeKind(item) {
+  const g = clean(item?.grade).toLowerCase()
+  if (!g) return ''
+  if (/필수|smoke|핵심/.test(g)) return 'smoke'
+  if (/회귀|regression/.test(g)) return 'regression'
+  if (/전체|full/.test(g)) return 'full'
+  return ''
+}
+
 // 실행 방식 열 값 → 'auto' | 'intervene' | 'judge' | 'manual' | 'na' | '' (비어 있거나 모름)
 function execKind(item) {
   const m = clean(item?.execMode).replace(/\s+/g, '')
@@ -191,7 +217,7 @@ function execKind(item) {
   return ''
 }
 
-module.exports = { ID_RE, parseCsv, mapColumns, parseChecklist, isIosOnly, targetsFromLegacy, appliesTo, execKind }
+module.exports = { ID_RE, parseCsv, mapColumns, parseChecklist, isIosOnly, targetsFromLegacy, appliesTo, execKind, splitTags, itemTags, gradeKind }
 
 // ── 자가진단 ────────────────────────────────────────────────────
 if (require.main === module) {
@@ -273,6 +299,20 @@ if (require.main === module) {
   assert.strictEqual(isIosOnly(m4), true, '적용 체크가 iOS 만이면 iOS 전용')
   assert.strictEqual(isIosOnly(m3), false)
   assert.strictEqual(m1.priority, 5)
+
+  // 기능 태그 · 등급
+  const TAGGED = parseChecklist([
+    'ID,대분류,중분류,테스트 항목,기대 결과,기능 태그,등급',
+    'ZRT_ACA_001,A. 앱 실행,AC. 공지사항,공지 팝업,보인다,"공지사항, 앱 실행 · 팝업",필수',
+    'ZRT_AAA_001,A. 앱 실행,AA. 권한,권한,보인다,,회귀',
+  ].join('\n'))
+  assert.ok(TAGGED.ok, TAGGED.message)
+  const [t1, t2] = TAGGED.items
+  assert.deepStrictEqual(t1.tags, ['공지사항', '앱 실행', '팝업'])
+  assert.deepStrictEqual(itemTags(t1), ['공지사항', '앱 실행', '팝업'])
+  assert.deepStrictEqual(itemTags(t2), ['A. 앱 실행', 'AA. 권한'], '태그가 비면 대분류·중분류')
+  assert.deepStrictEqual([gradeKind(t1), gradeKind(t2), gradeKind({ grade: '' })], ['smoke', 'regression', ''])
+  assert.deepStrictEqual(splitTags('a, b\nb ; c'), ['a', 'b', 'c'], '중복 제거')
 
   // 머리글이 없어도 ID 열만으로 읽는다 (경고)
   const bare = parseChecklist('ZRT_X_001,제목\nZRT_X_002,제목2')

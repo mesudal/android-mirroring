@@ -979,6 +979,11 @@ const qaAuto = {
 const QA_STATUS_CLASS = { Pass: 'pass', Fail: 'fail', Blocked: 'blocked', Skipped: 'skipped', 'To do': 'todo' }
 const QA_CHANGE_LABEL = { fixed: '수정 확인', regression: '회귀', still: '미해결', new: '처음' }
 const QA_PHASE_LABEL = { before: '업데이트 전', after: '업데이트 후' }
+// 변경 기반 범위에서 항목이 들어온 사유 (qa-results.js changedPlan 과 같은 키)
+const QA_WHY_LABEL = { changed: '바뀐 기능', related: '연관 기능', smoke: '필수', failed: '지난 실패' }
+function qaWhyBreakdown(counts) {
+  return Object.keys(QA_WHY_LABEL).filter(k => counts[k]).map(k => `${QA_WHY_LABEL[k]} ${counts[k]}`).join(' · ')
+}
 
 function qaCurAppId() { return qaCurrentApp()?.id || '' }
 
@@ -1028,7 +1033,21 @@ async function refreshQaAutomation() {
   await previewQaRun()
 }
 
+// 변경 기반 실행 범위: 체크리스트의 기능 태그 목록(메인이 계산해 checklist.tags 로 준다).
+// 고른 값은 다시 그려도 유지한다.
+function renderQaChangedTags() {
+  const sel = document.getElementById('qaChangedTags')
+  if (!sel) return
+  const keep = new Set([...sel.selectedOptions].map(o => o.value))
+  sel.replaceChildren(...(qaAuto.checklist?.tags || []).map(t => {
+    const o = new Option(`${t.tag} (${t.count})`, t.tag)
+    o.selected = keep.has(t.tag)
+    return o
+  }))
+}
+
 function renderQaChecklistInfo() {
+  renderQaChangedTags()
   const c = qaAuto.checklist
   const info = document.getElementById('qaChecklistInfo')
   if (info) {
@@ -1078,13 +1097,18 @@ function collectQaRoles() {
 function qaRunOptions() {
   const roles = collectQaRoles()
   const keep = document.getElementById('qaKeepPriority')?.value
+  const scope = document.getElementById('qaRunScope')?.value || 'default'
+  const box = document.getElementById('qaChangedBox')
+  if (box) box.hidden = scope !== 'changed'
   return {
     appId: qaCurAppId(),
     variantId: roles.A?.variantId || '',
     roles,
-    scope: document.getElementById('qaRunScope')?.value || 'default',
+    scope,
+    changedTags: [...(document.getElementById('qaChangedTags')?.selectedOptions || [])].map(o => o.value),
+    related: document.getElementById('qaChangedRelated')?.checked !== false,
     picked: [...qaAuto.picked],
-    keepPriority: keep ? Number(keep) : null,
+    keepSmoke: keep === 'smoke',
     manualForUnscripted: !!document.getElementById('qaManualUnscripted')?.checked,
     update: !!document.getElementById('qaRunUpdate')?.checked,
   }
@@ -1106,7 +1130,9 @@ async function previewQaRun() {
   const manualNote = o.manualForUnscripted ? `사람 판정 ${r.manual}` : `시나리오 없는 ${r.manual}개는 To do 로 남김`
   el.textContent = `이번 실행: ${r.count}개 (시나리오 ${r.withScenario} · ${manualNote}) / 전체 ${r.total}개`
     + (r.excluded ? ` · ${r.appColumn} 적용 대상 아님 ${r.excluded}개 제외` : '')
+    + (r.reasonCounts ? ` — ${qaWhyBreakdown(r.reasonCounts)}` : '')
     + (o.scope === 'custom' && !o.picked.length ? ' — 항목 보기에서 실행할 항목을 골라 주세요' : '')
+    + (o.scope === 'changed' && !o.changedTags.length ? ' — 이번에 바뀐 기능을 골라 주세요' : '')
 }
 
 async function importQaChecklist() {
@@ -1149,6 +1175,7 @@ async function startQaRun() {
   if (!qaAuto.checklist) { showToast('체크리스트를 먼저 가져와 주세요', true); return }
   if (!o.roles.A) { showToast('역할 A(시험 대상)의 기기와 앱 타입을 선택해 주세요', true); return }
   if (o.scope === 'custom' && !o.picked.length) { showToast('항목 보기에서 실행할 항목을 골라 주세요', true); openQaChecklist(); return }
+  if (o.scope === 'changed' && !o.changedTags.length) { showToast('이번에 바뀐 기능을 하나 이상 골라 주세요', true); return }
   const preview = document.getElementById('qaRunPreview')?.textContent || ''
   const lines = [`${qaCurrentApp()?.name} 자동 QA 를 시작합니다.`, preview]
   if (o.update) lines.push('', '업데이트 테스트: 기존 버전을 먼저 설치합니다. 기기 상태에 따라 앱 데이터가 지워질 수 있습니다 (더 높은 버전·다른 서명이 깔려 있을 때).')
@@ -1299,6 +1326,7 @@ async function loadQaRunDetail(runId) {
   const r = await window.db.qaRunDetail(runId)
   if (!r.ok) { showToast(r.message, true); return }
   qaAuto.run = r.run
+  qaAuto.tagFailures = r.tagFailures || []
   renderQaResults()
 }
 
@@ -1311,7 +1339,17 @@ function renderQaResults() {
   const s = run.summary || {}
   const build = run.build ? `v${run.build.versionName} (${run.build.versionCode})` : '버전 알 수 없음'
   const upd = run.update ? ` · 업데이트 테스트 ${run.update.base ? `v${run.update.base.versionName}` : '?'} → ${run.update.update ? `v${run.update.update.versionName}` : '?'}` : ''
-  const scope = { default: '기본 범위', failed: '지난 Fail·Blocked', all: '전체', custom: '직접 선택' }[run.scope?.mode] || ''
+  const scope = run.scope?.mode === 'changed'
+    ? `바뀐 기능: ${(run.scope.changedTags || []).join(', ')}${run.scope.related === false ? '' : ' + 연관'} + 필수`
+    : { default: '기본 범위', failed: '지난 Fail·Blocked', all: '전체', custom: '직접 선택', graded: '등급 있는 항목' }[run.scope?.mode] || ''
+  // 실패가 몰린 기능 — 같은 기능 묶음에서 함께 실패했는지 보면 원인 범위를 좁힐 수 있다
+  const tagEl = document.getElementById('qaResultTags')
+  if (tagEl) {
+    const tf = (qaAuto.tagFailures || []).slice(0, 6)
+    tagEl.hidden = !tf.length
+    tagEl.textContent = tf.length ? `실패가 많은 기능: ${tf.map(a => `${a.tag} ${a.fail}/${a.total}`).join(' · ')}` : ''
+    tagEl.title = tf.map(a => `${a.tag}: ${a.ids.join(', ')}`).join('\n')
+  }
   setText('qaResultHead', `${run.app?.name} ${run.app?.variantName} · ${build}${upd} · ${scope} · ${run.checklist || ''} — `
     + `Pass ${s.Pass || 0} · Fail ${s.Fail || 0} · Blocked ${s.Blocked || 0} · Skipped ${s.Skipped || 0} · To do ${s['To do'] || 0}`
     + ` · 회귀 ${s.regression || 0} · 수정 확인 ${s.fixed || 0} · 미해결 ${s.still || 0}${run.stopped ? ' · 중단됨' : ''}${run.error ? ` · ${run.error}` : ''}`)
@@ -1333,6 +1371,7 @@ function renderQaResults() {
     const st = qaEl2('td')
     st.append(qaEl2('span', `qa-badge qa-st-${QA_STATUS_CLASS[it.status] || 'todo'}`, it.status))
     if (it.mode && it.mode !== 'auto') st.append(qaEl2('span', 'qa-mode', it.mode === 'manual' ? '사람' : '반자동'))
+    if (QA_WHY_LABEL[it.why]) st.append(qaEl2('span', 'qa-mode', QA_WHY_LABEL[it.why]))
     tr.append(st)
     const ch = qaEl2('td')
     if (QA_CHANGE_LABEL[it.change]) ch.append(qaEl2('span', `qa-badge qa-ch-${it.change}`, QA_CHANGE_LABEL[it.change]))
@@ -1420,7 +1459,7 @@ function renderQaChecklist() {
   const scMap = new Map(qaAuto.scenarios.map(s => [s.id, s]))
   const rows = qaVisibleChecklist()
   const head = qaEl2('tr')
-  for (const h of ['', 'ID', '분류', '항목', '중요도', '시나리오', '최근 결과']) head.append(qaEl2('th', '', h))
+  for (const h of ['', 'ID', '분류', '항목', '등급', '시나리오', '최근 결과']) head.append(qaEl2('th', '', h))
   const body = rows.map(it => {
     const tr = qaEl2('tr')
     const cb = qaEl2('input')
@@ -1433,7 +1472,8 @@ function renderQaChecklist() {
     const t = qaEl2('td', '', it.title)
     t.title = [it.pre && `사전 조건: ${it.pre}`, it.steps && `절차: ${it.steps}`, it.expected && `기대 결과: ${it.expected}`].filter(Boolean).join('\n\n')
     tr.append(t)
-    tr.append(qaEl2('td', '', it.priorityText || (it.priority ?? '')))
+    // 기준표는 중요도 대신 등급(필수/회귀/전체)을 쓴다. 옛 형식(중요도·★)은 그 값을 보여 준다
+    tr.append(qaEl2('td', '', it.grade || it.priorityText || (it.priority ?? '')))
     const sc = scMap.get(it.id)
     tr.append(qaEl2('td', '', sc ? { auto: '자동', semi: '반자동', manual: '수동' }[sc.mode] + (sc.update ? ` · 업데이트 ${sc.update}` : '') : '없음'))
     const last = qaAuto.latest[it.id]

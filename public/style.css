@@ -861,6 +861,9 @@ input[type="range"]::-webkit-slider-thumb:hover {
 .qa-ready-main span { font-size:10px; color:var(--muted); line-height:1.35; overflow-wrap:anywhere; }
 
 /* 접는 영역 */
+.qa-changed { margin-top:6px; }
+.qa-changed select[multiple] { width:100%; height:auto; padding:2px; }
+.qa-result-tags { color:var(--text); }
 .qa-more { margin-top:6px; }
 .qa-more > summary { cursor:pointer; font-size:11px; color:var(--muted); padding:3px 0; list-style-position:inside; }
 .qa-more > summary:hover { color:var(--text); }
