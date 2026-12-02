@@ -8,9 +8,10 @@ const QA_APPS = [
     id: 'zerotalk',
     name: '제로톡',
     variants: [
-      { id: 'free', name: '무료용', pkg: 'net.zerotalk.free' },
-      { id: 'user', name: '단체용 사용자', pkg: 'net.zerotalk.user' },
-      { id: 'admin', name: '단체용 관리자', pkg: 'net.zerotalk.admin' },
+      // sheetColumn = QA 기준표의 적용 체크 열 이름. 체크리스트 항목이 이 타입에 해당하는지를 이 열로 본다.
+      { id: 'free', name: '무료용', pkg: 'net.zerotalk.free', sheetColumn: 'AOS 무료' },
+      { id: 'user', name: '단체용 사용자', pkg: 'net.zerotalk.user', sheetColumn: 'AOS 단체 사용자' },
+      { id: 'admin', name: '단체용 관리자', pkg: 'net.zerotalk.admin', sheetColumn: 'AOS 단체 관리자' },
     ],
   },
 ]
@@ -41,6 +42,7 @@ function validateApps(apps) {
       if (!PKG_RE.test(v.pkg || '')) errors.push(`${vw}: 패키지명 형식 오류`)
       else if (pkgs.has(v.pkg)) errors.push(`${vw}: 패키지 ${v.pkg} 가 다른 타입과 겹침`)
       pkgs.add(v.pkg)
+      if (v.sheetColumn !== undefined && !/^(AOS|iOS)\s+\S/.test(String(v.sheetColumn))) errors.push(`${vw}: sheetColumn 은 "AOS 무료" 처럼 플랫폼 + 타입입니다`)
     }
   }
   return errors
@@ -96,6 +98,8 @@ if (require.main === module) {
   assert.strictEqual(findVariant('zerotalk', 'admin').pkg, 'net.zerotalk.admin')
   assert.strictEqual(findVariant('zerotalk', 'nope'), null)
   assert.strictEqual(findVariant('nope', 'free'), null)
+  assert.deepStrictEqual(zt.variants.map(v => v.sheetColumn), ['AOS 무료', 'AOS 단체 사용자', 'AOS 단체 관리자'], '기준표 적용 체크 열과 맞춘다')
+  assert.ok(validateApps([{ id: 'x', name: 'x', variants: [{ id: 'a', name: 'a', pkg: 'a.b', sheetColumn: '무료' }] }]).length, 'sheetColumn 형식')
 
   // 패키지 → 앱·타입
   assert.strictEqual(variantOfPackage('net.zerotalk.user').variant.name, '단체용 사용자')
