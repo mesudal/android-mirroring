@@ -181,7 +181,7 @@ function createDriver(opts) {
     }
     const r = await waitFor(sel, waitOpts)
     if (!r.ok) return r
-    return { ok: true, x: r.node.cx, y: r.node.cy, node: r.node }
+    return { ok: true, ...qx.pointOf(r.node, sel), node: r.node }
   }
 
   // 화면 끝까지 쓸어 내리며(또는 올리며) 찾는다. 쓸어도 화면이 그대로면 끝에 닿은 것이다.
