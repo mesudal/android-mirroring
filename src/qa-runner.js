@@ -22,6 +22,7 @@ const { isIosOnly, appliesTo, execKind } = require('./qa-checklist')
 
 const DEFAULT_TIMEOUT = { visible: 10000, gone: 3000, poll: 5000 }
 const ACTION_SETTLE_MS = 300     // 동작 뒤 화면이 바뀔 틈. 판정 단계는 어차피 기다리며 다시 본다
+const STOP_CLEANUP_WAIT_MS = 3000   // 중단 뒤 정리(teardown) 단계의 기다림 하나당 상한
 
 class StopRun extends Error {}           // 사용자가 전체 실행을 멈췄다
 class ItemBlocked extends Error {}       // 사람이 이 항목을 Blocked 로 판정했다
@@ -85,7 +86,7 @@ function compare(op, a, b) {
 //   installApk(kind) → Promise<{ ok, message, skipped }>   kind = 'base' | 'update'
 // }
 function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options = {} }) {
-  const opts = { manualForUnscripted: true, launchUnscripted: true, settleMs: ACTION_SETTLE_MS, pollMs: 700, ...options }
+  const opts = { manualForUnscripted: true, launchUnscripted: true, settleMs: ACTION_SETTLE_MS, pollMs: 700, stopCleanupMs: STOP_CLEANUP_WAIT_MS, ...options }
   const progress = e => { try { hooks.progress?.(e) } catch { } }
   let stopped = false
   let inTeardown = false   // teardown 중에는 멈춤 요청이 와도 끝까지 돌린다 (되돌리기를 반만 하면 기기가 이상한 상태로 남는다)
@@ -94,19 +95,29 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
 
   const checkStop = () => { if (stopped && !inTeardown) throw new StopRun('중단됨') }
 
+  // 기다림을 끊을지 — 중단 요청 뒤에는 단계의 기다림을 바로 끊고, 정리(teardown) 중의 기다림은
+  // 하나당 STOP_CLEANUP_WAIT_MS 까지만 기다린다. 예전엔 단계 사이에서만 중단을 봐서 20초짜리
+  // "눌러서 말하기" 대기와 재로그인 정리가 다 끝나야 멈췄다(레인마다, 1분 넘게).
+  function stopCancel() {
+    const t0 = Date.now()
+    return () => stopped && (!inTeardown || Date.now() - t0 > opts.stopCleanupMs)
+  }
+
   async function wait(ms) {
     const until = Date.now() + ms
-    while (Date.now() < until) { checkStop(); await sleep(Math.min(200, until - Date.now())) }
+    const cancel = stopCancel()
+    while (Date.now() < until) { checkStop(); if (cancel()) return; await sleep(Math.min(200, until - Date.now())) }
   }
 
   // cond() 가 { done:true } 를 줄 때까지 반복. 마지막 결과를 돌려준다.
   async function poll(cond, timeout) {
     const until = Date.now() + timeout
+    const cancel = stopCancel()
     let last
     for (;;) {
       checkStop()
       last = await cond()
-      if (last.done) return last
+      if (last.done || cancel()) return last
       if (Date.now() + opts.pollMs > until) return last
       await sleep(opts.pollMs)
     }
@@ -162,7 +173,7 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
       } else {
         const cond = bindStep({ dev: step.dev, do: 'tap', sel: step.if || step.unless }, { dev: step.dev, accounts: ctx.accounts, pkgs: ctx.pkgs, vars: ctx.vars })
         const d = roleOf(step.dev).driver
-        const seen = step.if ? (await d.waitFor(cond.sel, { timeout: step.timeout ?? 3000 })).ok : (await d.find(cond.sel)).ok
+        const seen = step.if ? (await d.waitFor(cond.sel, { timeout: step.timeout ?? 3000, cancel: stopCancel() })).ok : (await d.find(cond.sel)).ok
         hit = step.if ? seen : !seen
         what = `${seen ? '보임' : '안 보임'}: ${qx.describeSelector(cond.sel)}`
       }
@@ -181,7 +192,7 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
     const role = roleOf(s.dev)
     const d = role.driver
     const pkg = role.pkg
-    const waitOpts = { timeout: s.timeout ?? DEFAULT_TIMEOUT.visible }
+    const waitOpts = { timeout: s.timeout ?? DEFAULT_TIMEOUT.visible, cancel: stopCancel() }
 
     if (s.do) {
       let r
@@ -261,7 +272,7 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
         return r.ok ? { ok: true, message: `보임: ${r.node?.label || qx.describeSelector(s.sel)}` } : { ok: false, message: r.message }
       }
       case 'gone': {
-        const r = await d.waitGone(s.sel, { timeout: s.timeout ?? DEFAULT_TIMEOUT.gone })
+        const r = await d.waitGone(s.sel, { timeout: s.timeout ?? DEFAULT_TIMEOUT.gone, cancel: stopCancel() })
         return { ok: !!r.ok, message: r.ok ? `안 보임: ${qx.describeSelector(s.sel)}` : r.message }
       }
       case 'disappears': {
@@ -355,6 +366,7 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
         if (e instanceof StopRun || e instanceof ItemBlocked) throw e
         r = { ok: false, message: e.message }
       }
+      checkStop()   // 중단으로 끊긴 기다림은 실패가 아니라 중단(To do)이다
       // optional: 기기·OS 버전에 따라 나오지 않을 수 있는 단계 (예: Android 13 미만엔 알림 권한 창이 없다)
       if (!r.ok && step.optional) {
         ctx.log.push({ part, label, ok: true, message: `건너뜀(선택 단계): ${r.message}` })
@@ -610,7 +622,8 @@ function createLaneRunner({ roles, scenarios, procedures = {}, hooks = {}, optio
   // 사람 확인 창은 한 번에 하나만 — 레인들이 동시에 물으면 차례로 띄운다
   let askChain = Promise.resolve()
   const serialAsk = req => {
-    const p = askChain.then(() => hooks.ask(req))
+    // 중단 뒤에 차례가 온 질문은 띄우지 않는다 — 중단은 이미 떠 있던 질문만 끝내므로, 띄우면 아무도 답하지 않아 실행이 끝나지 않는다
+    const p = askChain.then(() => (stopped ? { action: 'stop' } : hooks.ask(req)))
     askChain = p.catch(() => {})
     return p
   }
@@ -920,6 +933,37 @@ if (require.main === module) {
     assert.strictEqual(r8.stopped, true)
     assert.deepStrictEqual(r8.items.map(i => [i.id, i.status, i.reason]), [['STOPPER', 'To do', '중단됨'], ['COUNT', 'To do', '중단됨']])
     assert.ok(AS.st.shell.includes('echo cleanup'), '중단돼도 teardown')
+
+    // ── 중단: 긴 기다림(60초) 도중에도 바로 멈추고, 정리 단계의 기다림은 짧게 끊되 정리는 끝까지 ──
+    {
+      const SD = fakeDevice('A', { screens, start: 'main' })
+      SD.waitFor = async (sel, { timeout = 10000, cancel } = {}) => {
+        const until = Date.now() + timeout
+        while (Date.now() < until) { if (cancel?.()) return { ok: false, canceled: true, message: '중단됨' }; await sleep(5) }
+        return { ok: false, message: '시간 초과' }
+      }
+      const never = { dev: 'A', expect: 'visible', sel: { text: '안 나옴' }, timeout: 60000 }
+      const slowSc = new Map([
+        ['SLOW', { id: 'SLOW', roles: ['A'], pre: [], steps: [never], teardown: [{ dev: 'A', do: 'sleep', ms: 60000 }, { dev: 'A', do: 'adb', cmd: 'echo after' }, never] }],
+        ['SLOW2', { id: 'SLOW2', roles: ['A'], pre: [], steps: [never], teardown: [] }],
+      ])
+      const sr = createRunner({ roles: { A: { driver: SD, pkg: 'net.app' } }, scenarios: slowSc, options: { settleMs: 0, pollMs: 10, stopCleanupMs: 50 }, hooks: {} })
+      setTimeout(() => sr.stop(), 50)
+      const t0 = Date.now()
+      const so = await sr.run({ items: [{ id: 'SLOW' }, { id: 'SLOW2' }] })
+      assert.ok(Date.now() - t0 < 2000, `중단이 기다림을 끊어야 함 (${Date.now() - t0}ms)`)
+      assert.deepStrictEqual(so.items.map(i => [i.id, i.status, i.reason]), [['SLOW', 'To do', '중단됨'], ['SLOW2', 'To do', '중단됨']])
+      assert.ok(SD.st.shell.includes('echo after'), '정리 단계는 기다림만 짧게 하고 계속 돈다')
+    }
+    // 레인: 중단 뒤 차례가 온 사람 확인은 띄우지 않는다 (띄우면 아무도 답하지 않아 실행이 안 끝난다)
+    {
+      let asked = 0
+      const askSc = new Map([['ASK2', { id: 'ASK2', roles: ['A'], pre: [], steps: [{ do: 'ask', message: '확인?' }], teardown: [] }]])
+      const lr = createLaneRunner({ roles: { A: { driver: fakeDevice('A', { screens, start: 'main' }), pkg: 'net.app', variantId: 'free' }, B: { driver: fakeDevice('B', { screens, start: 'main' }), pkg: 'net.app', variantId: 'free' } }, scenarios: askSc, options: { settleMs: 0, pollMs: 10 }, hooks: { ask: async () => { asked++; lr.stop(); return { action: 'stop' } } } })
+      const lo = await lr.run({ items: [{ id: 'ASK2' }] })
+      assert.strictEqual(asked, 1, '두 번째 레인의 질문은 띄우지 않음')
+      assert.strictEqual(lo.stopped, true)
+    }
 
     // ── 업데이트 테스트: 기존 설치 → before(스냅샷) → 업데이트 설치 → after(비교) ──
     const installs = []
