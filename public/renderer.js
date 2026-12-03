@@ -1212,9 +1212,10 @@ function setQaProgress(text) {
   setText('qaGlobalCounts', `${qaAuto.done}/${qaAuto.total} · Pass ${c.Pass || 0} · Fail ${c.Fail || 0} · Blocked ${c.Blocked || 0}${c.Skipped ? ` · Skipped ${c.Skipped}` : ''}`)
 }
 
+// 진행 줄의 [QA] — 위쪽 막대 [QA] 와 같이 도구 패널을 열고 QA 탭으로 간다
+// (탭만 바꾸면 패널이 닫혀 있을 때 아무 반응이 없다)
 function openQaPageFromBar() {
-  const tab = [...document.querySelectorAll('.tool-tab')].find(t => /switchPage\('qa'/.test(t.getAttribute('onclick') || ''))
-  switchPage('qa', tab)
+  openToolPage('qa')
 }
 
 async function startQaRun() {
