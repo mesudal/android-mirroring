@@ -464,8 +464,10 @@
               <div class="ctrl-title">4. 시나리오</div>
               <div class="qa-auto-info" id="qaScenarioInfo"></div>
               <div class="qa-auto-actions">
-                <button class="btn-sm" onclick="openQaScenarioFolder()" title="시나리오(JSON)를 추가하는 폴더 열기">
+                <button class="btn-sm" onclick="openQaScenarioFolder()" title="사용자 시나리오 폴더 — 여기 둔 .json 이 앱 기본보다 우선합니다 (같은 id 면 이 폴더 것)">
                   <i class="ti ti-folder"></i>시나리오 폴더</button>
+                <button class="btn-sm" onclick="openQaScenarioFolder(true)" title="앱에 든 기본 시나리오의 복사본을 엽니다 — 고칠 것만 사용자 시나리오 폴더로 옮겨 고치세요. 작성법: docs/QA-작성-가이드.md">
+                  <i class="ti ti-file-search"></i>기본 시나리오 보기</button>
               </div>
             </div>
           </div>
@@ -1026,6 +1028,7 @@
         <select id="qaResultShow" class="settings-input" onchange="renderQaResults()">
           <option value="">전체</option>
           <option value="bad">Fail·Blocked</option>
+          <option value="done">돈 항목만 (진행 중 포함)</option>
           <option value="regression">회귀 (지난 Pass → 이번 Fail)</option>
           <option value="fixed">수정 확인 (지난 Fail → 이번 Pass)</option>
           <option value="before">업데이트 전 단계</option>
@@ -1128,7 +1131,7 @@
       <i class="ti ti-player-play"></i>
       <span class="qa-global-text" id="qaGlobalText"></span>
       <span class="qa-global-counts" id="qaGlobalCounts"></span>
-      <button class="btn-sm" onclick="openQaPageFromBar()" title="QA 패널 열기 — 진행 중인 항목·단계와 결과를 자세히 봅니다"><i class="ti ti-checklist"></i>QA</button>
+      <button class="btn-sm" onclick="openQaPageFromBar()" title="지금 실행의 결과표 — 항목마다 진행 중·Pass·Fail 과 사유·증거를 봅니다"><i class="ti ti-list-check"></i>결과</button>
       <button class="btn-sm" onclick="stopQaRun()" title="기다리던 단계를 끊고, 정리 단계를 짧게 마친 뒤 멈춥니다"><i class="ti ti-player-stop"></i>중단</button>
     </div>
     <div class="qa-run-bar"><div id="qaGlobalFill"></div></div>

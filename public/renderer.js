@@ -979,8 +979,12 @@ const qaAuto = {
   roleSerial: {}, itemRoles: [], activeDev: '', counts: {},
   // 기기별 동시 진행 중엔 레인마다 따로: 레인 → { item, roles, dev }
   lanes: {},
+  // 실행 중 결과표: 진행 이벤트로 쌓는다 — { runId, order: [키], rows: { 키: 결과 행 } } (키 = 단계|ID)
+  live: null,
 }
-const QA_STATUS_CLASS = { Pass: 'pass', Fail: 'fail', Blocked: 'blocked', Skipped: 'skipped', 'To do': 'todo' }
+const QA_LIVE_ID = '__live'
+const QA_RUNNING = '진행 중'
+const QA_STATUS_CLASS = { Pass: 'pass', Fail: 'fail', Blocked: 'blocked', Skipped: 'skipped', 'To do': 'todo', [QA_RUNNING]: 'running' }
 const QA_CHANGE_LABEL = { fixed: '수정 확인', regression: '회귀', still: '미해결', new: '처음' }
 const QA_PHASE_LABEL = { before: '업데이트 전', after: '업데이트 후' }
 // 변경 기반 범위에서 항목이 들어온 사유 (qa-results.js changedPlan 과 같은 키)
@@ -1150,10 +1154,11 @@ async function importQaChecklist() {
   await refreshQaAutomation()
 }
 
-async function openQaScenarioFolder() {
+// builtin: 앱에 든 기본 시나리오를 사용자 폴더 아래 "기본(참고용)" 에 복사해 연다 (보기·복사해 고치기용)
+async function openQaScenarioFolder(builtin = false) {
   const appId = qaCurAppId()
   if (!appId) return
-  const r = await window.db.qaScenarioFolder(appId)
+  const r = await window.db.qaScenarioFolder(appId, builtin)
   if (!r.ok) showToast(r.message, true)
 }
 
@@ -1212,10 +1217,74 @@ function setQaProgress(text) {
   setText('qaGlobalCounts', `${qaAuto.done}/${qaAuto.total} · Pass ${c.Pass || 0} · Fail ${c.Fail || 0} · Blocked ${c.Blocked || 0}${c.Skipped ? ` · Skipped ${c.Skipped}` : ''}`)
 }
 
-// 진행 줄의 [QA] — 위쪽 막대 [QA] 와 같이 도구 패널을 열고 QA 탭으로 간다
-// (탭만 바꾸면 패널이 닫혀 있을 때 아무 반응이 없다)
+// 진행 줄의 [결과] — 실행 중이면 지금 실행의 결과표(진행 중·Fail 이 바로 보이게), 아니면 지난 결과
 function openQaPageFromBar() {
-  openToolPage('qa')
+  openQaResults(qaAuto.running && qaAuto.live ? QA_LIVE_ID : undefined)
+}
+
+// ── 실행 중 결과표 ──
+// 실행 기록(result.json)은 실행이 끝나야 저장되므로, 진행 이벤트(item-start/step/item-end)로 같은 모양의 행을 쌓는다.
+// 기기별 동시 진행이면 한 항목에 레인마다 결과가 오고, 행 상태는 가장 나쁜 것(아직 도는 레인이 있으면 진행 중).
+const QA_WORST = ['Fail', 'Blocked', 'To do', 'Skipped', 'Pass']
+function qaLiveKey(id, phase) { return `${phase || ''}|${id}` }
+function qaLiveRow(id, phase, title) {
+  const L = qaAuto.live
+  const key = qaLiveKey(id, phase)
+  if (!L.rows[key]) {
+    L.rows[key] = { id, phase: phase || '', title: title || '', status: 'To do', reason: '', evidence: [], notes: [] }
+    // 업데이트 테스트의 "전" 단계처럼 처음 목록에 없던 키는 같은 ID 바로 앞에 끼운다
+    const at = L.order.indexOf(qaLiveKey(id, ''))
+    if (at >= 0 && phase) L.order.splice(at, 0, key); else L.order.push(key)
+  }
+  if (title && !L.rows[key].title) L.rows[key].title = title
+  return L.rows[key]
+}
+function qaLiveSetLane(row, lane, status, reason) {
+  row.lanes ||= {}
+  row.lanes[lane] = { status, reason: reason || '' }
+  const ls = Object.values(row.lanes)
+  row.status = ls.some(l => l.status === QA_RUNNING) ? QA_RUNNING
+    : QA_WORST.find(s => ls.some(l => l.status === s)) || 'To do'
+  row.reason = Object.entries(row.lanes).filter(([, l]) => l.reason && l.status !== 'Pass')
+    .map(([k, l]) => `[역할 ${k} 기기] ${l.status === QA_RUNNING ? '' : `${l.status} — `}${l.reason}`).join(' / ')
+}
+function qaLiveEvent(e) {
+  const L = qaAuto.live
+  if (!L || e.runId !== L.runId) return
+  if (e.type === 'item-start') {
+    const row = qaLiveRow(e.itemId, e.phase, e.title)
+    L.cur[e.lane || ''] = qaLiveKey(e.itemId, e.phase)   // step 이벤트엔 단계(phase)가 없어 지금 행을 기억해 둔다
+    if (e.lane) qaLiveSetLane(row, e.lane, QA_RUNNING, '')
+    else { row.status = QA_RUNNING; row.reason = '' }
+  } else if (e.type === 'step' && e.itemId) {
+    const row = L.rows[L.cur[e.lane || '']]
+    if (!row || row.id !== e.itemId) return
+    if (e.lane) { if (row.lanes?.[e.lane]?.status === QA_RUNNING) qaLiveSetLane(row, e.lane, QA_RUNNING, e.label) }
+    else if (row.status === QA_RUNNING) row.reason = e.label
+    if (Date.now() - (L.drawnAt || 0) < 1000) return   // 단계마다 다시 그리면 무겁다 — 1초에 한 번
+  } else if (e.type === 'item-end') {
+    const row = qaLiveRow(e.itemId, e.phase)
+    if (e.lane) qaLiveSetLane(row, e.lane, e.status, e.reason)
+    else { row.status = e.status; row.reason = e.reason || '' }
+    for (const f of e.evidence || []) if (!row.evidence.includes(f)) row.evidence.push(f)
+  } else return
+  qaLiveRefresh()
+}
+function qaLiveRun() {
+  const L = qaAuto.live
+  const items = L.order.map(k => L.rows[k])
+  const summary = {}
+  for (const it of items) summary[it.status] = (summary[it.status] || 0) + 1
+  const app = qaCurrentApp()
+  return { id: L.runId, live: true, app: { name: app?.name || '', variantName: '' }, items, summary, startedAt: L.startedAt }
+}
+// 결과 창이 지금 실행을 보고 있으면 다시 그린다
+function qaLiveRefresh() {
+  if (!qaAuto.live || document.getElementById('qaRunSelect')?.value !== QA_LIVE_ID) return
+  if (!document.getElementById('qaResultOverlay')?.classList.contains('open')) return
+  qaAuto.live.drawnAt = Date.now()
+  qaAuto.run = qaLiveRun()
+  renderQaResults()
 }
 
 async function startQaRun() {
@@ -1248,6 +1317,7 @@ async function stopQaRun() {
 }
 
 function onQaProgress(e) {
+  try { qaLiveEvent(e) } catch (err) { console.warn('QA 실행 중 결과표 갱신 실패', err) }
   switch (e.type) {
     case 'run-start':
       qaAuto.runId = e.runId
@@ -1258,6 +1328,8 @@ function onQaProgress(e) {
       qaAuto.itemRoles = []
       qaAuto.activeDev = ''
       qaAuto.lanes = {}
+      qaAuto.live = { runId: e.runId, startedAt: new Date().toISOString(), order: [], rows: {}, cur: {} }
+      for (const it of e.items || []) qaLiveRow(it.id, '', it.title)
       setQaRunningUI(true)
       setQaProgress(e.update ? '업데이트 테스트 시작' : '시작')
       break
@@ -1389,9 +1461,12 @@ async function openQaResults(runId) {
       const build = run.build ? ` · v${run.build.versionName} (${run.build.versionCode})` : ''
       return new Option(`${when} · ${run.app?.variantName || run.app?.variant}${build}${run.update ? ' · 업데이트 테스트' : ''} — P${s.Pass || 0}/F${s.Fail || 0}/B${s.Blocked || 0}${run.stopped ? ' (중단)' : ''}`, run.id)
     }))
+    // 지금 도는 실행은 아직 기록 파일이 없어 목록 맨 위에 따로 둔다
+    if (qaAuto.running && qaAuto.live) sel.prepend(new Option('● 지금 진행 중인 실행', QA_LIVE_ID))
   }
   document.getElementById('qaResultOverlay')?.classList.add('open')
-  const id = runId && qaAuto.runs.some(x => x.id === runId) ? runId : qaAuto.runs[0]?.id
+  const live = runId === QA_LIVE_ID && qaAuto.running && qaAuto.live
+  const id = live ? QA_LIVE_ID : runId && qaAuto.runs.some(x => x.id === runId) ? runId : qaAuto.runs[0]?.id
   if (!id) {
     qaAuto.run = null
     setText('qaResultHead', '아직 실행 기록이 없습니다')
@@ -1405,6 +1480,14 @@ async function openQaResults(runId) {
 function closeQaResults() { document.getElementById('qaResultOverlay')?.classList.remove('open') }
 
 async function loadQaRunDetail(runId) {
+  if (runId === QA_LIVE_ID) {
+    if (!qaAuto.live) return
+    qaAuto.tagFailures = []
+    qaAuto.live.drawnAt = Date.now()
+    qaAuto.run = qaLiveRun()
+    renderQaResults()
+    return
+  }
   const r = await window.db.qaRunDetail(runId)
   if (!r.ok) { showToast(r.message, true); return }
   qaAuto.run = r.run
@@ -1432,13 +1515,22 @@ function renderQaResults() {
     tagEl.textContent = tf.length ? `실패가 많은 기능: ${tf.map(a => `${a.tag} ${a.fail}/${a.total}`).join(' · ')}` : ''
     tagEl.title = tf.map(a => `${a.tag}: ${a.ids.join(', ')}`).join('\n')
   }
-  setText('qaResultHead', `${run.app?.name} ${run.app?.variantName} · ${build}${upd} · ${scope} · ${run.checklist || ''} — `
-    + `Pass ${s.Pass || 0} · Fail ${s.Fail || 0} · Blocked ${s.Blocked || 0} · Skipped ${s.Skipped || 0} · To do ${s['To do'] || 0}`
-    + ` · 회귀 ${s.regression || 0} · 수정 확인 ${s.fixed || 0} · 미해결 ${s.still || 0}${run.stopped ? ' · 중단됨' : ''}${run.error ? ` · ${run.error}` : ''}`)
+  if (run.live) {
+    // 실행 중: 끝난 항목 수와 지금 도는 항목. 회귀·수정 확인은 실행이 끝나야 계산된다
+    const doneN = run.items.filter(it => it.status !== 'To do' && it.status !== QA_RUNNING).length
+    setText('qaResultHead', `진행 중 ${doneN}/${run.items.length} — Pass ${s.Pass || 0} · Fail ${s.Fail || 0} · Blocked ${s.Blocked || 0}`
+      + ` · Skipped ${s.Skipped || 0} · 진행 중 ${s[QA_RUNNING] || 0} · 남음 ${s['To do'] || 0}`
+      + ' · 회귀·수정 확인·Jira 등록은 실행이 끝나면 볼 수 있습니다')
+  } else {
+    setText('qaResultHead', `${run.app?.name} ${run.app?.variantName} · ${build}${upd} · ${scope} · ${run.checklist || ''} — `
+      + `Pass ${s.Pass || 0} · Fail ${s.Fail || 0} · Blocked ${s.Blocked || 0} · Skipped ${s.Skipped || 0} · To do ${s['To do'] || 0}`
+      + ` · 회귀 ${s.regression || 0} · 수정 확인 ${s.fixed || 0} · 미해결 ${s.still || 0}${run.stopped ? ' · 중단됨' : ''}${run.error ? ` · ${run.error}` : ''}`)
+  }
 
   const show = document.getElementById('qaResultShow')?.value || ''
   const rows = run.items.filter(it => {
     if (show === 'bad') return it.status === 'Fail' || it.status === 'Blocked'
+    if (show === 'done') return it.status !== 'To do'
     if (show === 'regression' || show === 'fixed') return it.change === show
     if (show === 'before') return it.phase === 'before'
     return true
@@ -1479,7 +1571,7 @@ function renderQaResults() {
       const b = qaEl2('button', 'link-btn', it.jira)
       b.onclick = () => jiraCfgCache.site && window.db.jiraOpen(`https://${String(jiraCfgCache.site).replace(/^https?:\/\//, '').replace(/\/+$/, '')}/browse/${it.jira}`)
       jr.append(b)
-    } else if (it.status === 'Fail' || it.status === 'Blocked') {
+    } else if (!run.live && (it.status === 'Fail' || it.status === 'Blocked')) {
       const b = qaEl2('button', 'btn-sm', '등록')
       b.onclick = () => openJiraForQa(run, it)
       jr.append(b)
@@ -1501,6 +1593,7 @@ function renderQaResults() {
 
 async function exportQaRun() {
   if (!qaAuto.run) return
+  if (qaAuto.run.live) { showToast('실행이 끝나면 내보낼 수 있습니다', true); return }
   const r = await window.db.qaExport(qaAuto.run.id)
   if (r.canceled) return
   showToast(r.ok ? `CSV 저장: ${r.filePath}` : r.message, !r.ok)

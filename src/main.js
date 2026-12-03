@@ -1356,6 +1356,7 @@ const QA_CHECKLISTS = path.join(app.getPath('userData'), 'qa-checklists')
 const QA_USER_SCENARIOS = path.join(app.getPath('userData'), 'qa-scenarios')
 const QA_RUNS = path.join(app.getPath('userData'), 'qa-runs')
 const QA_BUILTIN_SCENARIOS = path.join(__dirname, '..', 'qa', 'scenarios')
+const QA_BUILTIN_COPY_DIR = '기본(참고용)'
 const ACCOUNT_FIELDS = ['label', 'id', 'company', 'phone', 'name', 'email']
 const safeId = s => /^[a-z][a-z0-9-]*$/.test(String(s || ''))
 
@@ -1494,10 +1495,29 @@ ipcMain.handle('qa:scenarios', (_, appId) => {
   }
 })
 
-ipcMain.handle('qa:scenario-folder', async (_, appId) => {
+// builtin: 앱에 든 기본 시나리오는 설치 파일(asar) 안이라 탐색기로 못 연다 — 사용자 폴더 아래
+// "기본(참고용)" 에 복사해 보여 준다. 하위 폴더라 실행기는 읽지 않는다(사용자 폴더 맨 위 *.json 만 읽음).
+// 고치려면 그 파일을 사용자 폴더로 복사해 고친다 — 같은 id 면 사용자 것이 이긴다.
+ipcMain.handle('qa:scenario-folder', async (_, appId, builtin = false) => {
   if (!safeId(appId)) return { ok: false, message: '앱이 올바르지 않습니다' }
-  const dir = path.join(QA_USER_SCENARIOS, appId)
+  let dir = path.join(QA_USER_SCENARIOS, appId)
   fs.mkdirSync(dir, { recursive: true })
+  if (builtin) {
+    dir = path.join(dir, QA_BUILTIN_COPY_DIR)
+    try {
+      fs.rmSync(dir, { recursive: true, force: true })
+      fs.mkdirSync(dir, { recursive: true })
+      const src = path.join(QA_BUILTIN_SCENARIOS, appId)
+      for (const n of fs.readdirSync(src).filter(x => x.toLowerCase().endsWith('.json'))) {
+        fs.writeFileSync(path.join(dir, n), fs.readFileSync(path.join(src, n)))
+      }
+      fs.writeFileSync(path.join(dir, '읽어 주세요.txt'), [
+        '앱에 들어 있는 기본 시나리오의 복사본입니다. 이 폴더의 파일은 실행에 쓰이지 않고, 열 때마다 새로 덮어씁니다.',
+        '고치거나 더하려면 고칠 시나리오만 한 단계 위 폴더(사용자 시나리오 폴더)에 새 .json 파일로 옮겨 고치세요.',
+        '같은 id 의 시나리오는 사용자 폴더 것이 이깁니다. 작성법: 저장소 docs/QA-작성-가이드.md',
+      ].join('\r\n'))
+    } catch (e) { return { ok: false, message: `기본 시나리오를 복사하지 못했습니다: ${e.message}` } }
+  }
   const err = await shell.openPath(dir)
   return err ? { ok: false, message: err } : { ok: true, dir }
 })
@@ -1741,6 +1761,7 @@ ipcMain.handle('qa:run', async (_, opts = {}) => {
     qaSend('qa:progress', {
       runId, type: 'run-start', total: sel.items.length, update: !!opts.update,
       devices: Object.fromEntries(Object.entries(roles).map(([k, r]) => [k, r.serial])),   // 역할 → 기기 (화면의 역할 배지용)
+      items: sel.items.map(it => ({ id: it.id, title: it.title || '' })),   // 실행 중 결과 화면의 항목 목록 (아직 안 돈 것은 To do)
     })
 
     // 실행은 기다리지 않고 돌려보낸다 — 진행은 qa:progress 로 흘린다
