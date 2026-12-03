@@ -48,6 +48,9 @@ function detectCrash(lines, pkg) {
 function describeStep(step) {
   if (!step) return '?'
   if (step.parallel) return `동시 실행 ${step.parallel.length}갈래`
+  if (step.if) return `[${step.dev || '?'}] 보이면(${qx.describeSelector(step.if)}) → ${(step.then || []).length}단계`
+  if (step.unless) return `[${step.dev || '?'}] 안 보이면(${qx.describeSelector(step.unless)}) → ${(step.then || []).length}단계`
+  if (step.ifNoVar) return `$var.${step.ifNoVar} 없으면 → ${(step.then || []).length}단계`
   const name = step.do || step.expect
   const parts = [step.dev ? `[${step.dev}]` : '', step.expect ? `확인:${name}` : name]
   if (step.sel) parts.push(qx.describeSelector(step.sel))
@@ -86,6 +89,7 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
   const progress = e => { try { hooks.progress?.(e) } catch { } }
   let stopped = false
   let inTeardown = false   // teardown 중에는 멈춤 요청이 와도 끝까지 돌린다 (되돌리기를 반만 하면 기기가 이상한 상태로 남는다)
+  const runVars = {}       // $var.<이름> — save 로 저장, 실행 전체에서 이어진다
   const snapshots = {}     // 이름 → { dev, labels } — 업데이트 전 단계에서 저장해 후 단계에서 비교
 
   const checkStop = () => { if (stopped && !inTeardown) throw new StopRun('중단됨') }
@@ -114,6 +118,27 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
     return r
   }
 
+  // adb input text 는 기기 키보드 언어를 탄다 — 삼성 키보드가 한글이면 영문이 자모로 들어간다(v55 → ㅍ55).
+  // 입력란 글자에 한글이 보이면 지우고 키보드 언어를 바꿔(언어 전환 키 → 안 되면 Shift+Space) 다시 입력한다.
+  // 비밀번호란은 ●● 로만 보여 확인할 수 없다 — 앞 입력란에서 언어가 바로잡히므로 순서대로 쓰면 된다.
+  // 입력한 값은 메시지에 남기지 않는다 (비밀번호일 수 있다).
+  async function retypeIfHangul(d, s, typed) {
+    const HANGUL = /[ㄱ-ㆎ가-힣]/
+    const read = async () => { const f = await d.find(s.sel); return f.ok ? String(f.node?.text ?? f.node?.label ?? '') : null }
+    let text = await read()
+    if (text === null || !HANGUL.test(text)) return typed
+    for (const sw of ['204', 'keycombination 59 62']) {
+      await d.shell(`input keyevent 123 ${Array(text.length + 4).fill(67).join(' ')}`)   // 끝으로 이동 후 지우기
+      await d.shell(sw === '204' ? 'input keyevent 204' : `input ${sw}`)
+      await sleep(opts.settleMs)
+      const again = await d.type(s.value)
+      if (!again.ok) return again
+      text = await read()
+      if (text !== null && !HANGUL.test(text)) return { ok: true, message: `${typed.message} — 키보드가 한글이라 영문으로 바꿔 다시 입력` }
+    }
+    return { ok: false, message: '키보드가 한글 상태라 영문이 자모로 입력됩니다 — 기기 키보드를 영문으로 바꿔 주세요' }
+  }
+
   // 단계 하나. 성공이면 { ok:true, message }, 실패면 { ok:false, message }.
   async function execStep(step, ctx) {
     checkStop()
@@ -125,6 +150,25 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
       })))
       const bad = results.find(r => !r.ok)
       return bad || { ok: true, message: '동시 실행 완료' }
+    }
+    if (step.if || step.unless || step.ifNoVar) {
+      // 조건부: if = 셀렉터가 보이면(timeout 동안 기다림) / unless = 지금 안 보이면(덤프 한 번) /
+      // ifNoVar = $var.<이름> 이 아직 없으면 then 을 돈다. 조건이 안 맞으면 통과(건너뜀)
+      let hit
+      let what
+      if (step.ifNoVar) {
+        hit = ctx.vars[step.ifNoVar] === undefined
+        what = `$var.${step.ifNoVar} ${hit ? '없음' : '있음'}`
+      } else {
+        const cond = bindStep({ dev: step.dev, do: 'tap', sel: step.if || step.unless }, { dev: step.dev, accounts: ctx.accounts, pkgs: ctx.pkgs, vars: ctx.vars })
+        const d = roleOf(step.dev).driver
+        const seen = step.if ? (await d.waitFor(cond.sel, { timeout: step.timeout ?? 3000 })).ok : (await d.find(cond.sel)).ok
+        hit = step.if ? seen : !seen
+        what = `${seen ? '보임' : '안 보임'}: ${qx.describeSelector(cond.sel)}`
+      }
+      if (!hit) return { ok: true, message: `조건 안 맞음 — 건너뜀 (${what})` }
+      const r = await runSeq(step.then, ctx)
+      return r.ok ? { ok: true, message: `조건 맞음 (${what}) — ${step.then.length}단계 실행` } : { ok: false, message: r.message }
     }
 
     const s = bindStep(step, { dev: step.dev, accounts: ctx.accounts, pkgs: ctx.pkgs, vars: ctx.vars })
@@ -161,6 +205,7 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
         case 'type': {
           if (s.sel) { const t = await d.tap(s.sel, waitOpts); if (!t.ok) { r = t; break } await sleep(opts.settleMs) }
           r = await d.type(s.value)
+          if (r.ok && s.sel && /[A-Za-z]/.test(String(s.value))) r = await retypeIfHangul(d, s, r)
           break
         }
         case 'key': r = await d.key(s.key); break
@@ -382,7 +427,8 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
     const usedRoles = sc.roles || ['A']
     progress({ type: 'item-roles', itemId: item.id, roles: usedRoles })
     const ctx = {
-      item, log: res.steps, vars: {}, netOff: {}, answerNote: '', skipped: '',
+      // vars 는 실행 전체가 함께 쓴다 — 상대 닉네임처럼 한 번 읽은 값을 다음 항목에서 다시 읽지 않게 (ifNoVar)
+      item, log: res.steps, vars: runVars, netOff: {}, answerNote: '', skipped: '',
       accounts: Object.fromEntries(Object.entries(roles).map(([k, v]) => [k, v.account])),
       pkgs: Object.fromEntries(Object.entries(roles).map(([k, v]) => [k, v.pkg])),
     }
@@ -652,6 +698,7 @@ if (require.main === module) {
       st,
       async dump() { return { ok: true, xml: `<hierarchy>${st.screen}</hierarchy>`, nodes: nodes() } },
       async waitFor(sel) { const n = find(sel); return n ? { ok: true, node: n } : { ok: false, message: `요소 없음: ${qx.describeSelector(sel)}` } },
+      async find(sel) { const n = find(sel); return n ? { ok: true, node: n } : { ok: false, message: `요소 없음: ${qx.describeSelector(sel)}` } },
       async waitGone(sel) { return find(sel) ? { ok: false, message: '보이면 안 되는 요소' } : { ok: true } },
       async waitDisappear(sel) { return find(sel) ? { ok: false, message: '사라지지 않음' } : { ok: true } },
       async tap(sel) {
@@ -902,6 +949,73 @@ if (require.main === module) {
     const after = r10.items.find(i => i.id === 'U_NORMAL')
     assert.strictEqual(after.status, 'Blocked')
     assert.ok(after.reason.includes('INSTALL_FAILED_UPDATE_INCOMPATIBLE'))
+
+    // 조건부 단계: 보이면 then 실행, 안 보이면 건너뛰고 통과
+    {
+      const ifSc = new Map(Object.entries({
+        IF_RUN: { id: 'IF_RUN', roles: ['A'], pre: [], steps: [{ if: { text: '이메일 로그인' }, dev: 'A', timeout: 10, then: [{ dev: 'A', do: 'tap', sel: { text: '로그인' } }] }, { dev: 'A', expect: 'visible', sel: { text: '채널 test1' } }], teardown: [] },
+        IF_FAIL: { id: 'IF_FAIL', roles: ['A'], pre: [], steps: [{ if: { text: '이메일 로그인' }, dev: 'A', timeout: 10, then: [{ dev: 'A', do: 'tap', sel: { text: '없는 버튼' }, timeout: 10 }] }], teardown: [] },
+      }))
+      const IL = fakeDevice('A', { screens, start: 'login', transitions: { 로그인: 'main' } })
+      const rIf = await mk({ A: IL }, { scenarios: ifSc, procedures }).run({ items: [{ id: 'IF_RUN' }] })
+      assert.strictEqual(rIf.items[0].status, 'Pass', '로그인 화면이면 로그인하고 메인으로')
+      assert.deepStrictEqual(IL.st.taps, ['로그인'])
+      const IM = fakeDevice('A', { screens, start: 'main' })
+      const rIf2 = await mk({ A: IM }, { scenarios: ifSc, procedures }).run({ items: [{ id: 'IF_RUN' }] })
+      assert.strictEqual(rIf2.items[0].status, 'Pass', '이미 메인이면 건너뛴다')
+      assert.deepStrictEqual(IM.st.taps, [], '조건이 안 맞으면 then 을 돌지 않는다')
+      assert.ok(rIf2.items[0].steps.some(st => /조건 안 맞음/.test(st.message)))
+      const rIf3 = await mk({ A: fakeDevice('A', { screens, start: 'login' }) }, { scenarios: ifSc, procedures }).run({ items: [{ id: 'IF_FAIL' }] })
+      assert.strictEqual(rIf3.items[0].status, 'Fail', 'then 이 실패하면 단계 실패')
+      // unless: 지금 안 보일 때만 / ifNoVar: 값이 없을 때만 — 값은 다음 항목에도 이어진다
+      const unSc = new Map(Object.entries({
+        UN: { id: 'UN', roles: ['A'], pre: [], steps: [{ unless: { text: '채널 test1' }, dev: 'A', then: [{ dev: 'A', do: 'tap', sel: { text: '로그인' } }] }, { dev: 'A', expect: 'visible', sel: { text: '채널 test1' } }], teardown: [] },
+        NV1: { id: 'NV1', roles: ['A'], pre: [], steps: [{ ifNoVar: 'ch', then: [{ dev: 'A', do: 'tap', sel: { text: 'PTT' } }, { dev: 'A', do: 'save', name: 'ch', sel: { textMatches: '^채널 ' }, match: '^채널 (.+)$' }] }], teardown: [] },
+        NV2: { id: 'NV2', roles: ['A'], pre: [], steps: [{ ifNoVar: 'ch', then: [{ dev: 'A', do: 'tap', sel: { text: 'PTT' } }] }, { dev: 'A', expect: 'visible', sel: { text: '채널 $var.ch' } }], teardown: [] },
+      }))
+      const UL = fakeDevice('A', { screens, start: 'login', transitions: { 로그인: 'main' } })
+      const UM = fakeDevice('A', { screens, start: 'main' })
+      assert.strictEqual((await mk({ A: UL }, { scenarios: unSc, procedures }).run({ items: [{ id: 'UN' }] })).items[0].status, 'Pass')
+      assert.deepStrictEqual(UL.st.taps, ['로그인'], '안 보이면 then 실행')
+      assert.strictEqual((await mk({ A: UM }, { scenarios: unSc, procedures }).run({ items: [{ id: 'UN' }] })).items[0].status, 'Pass')
+      assert.deepStrictEqual(UM.st.taps, [], '보이면 건너뜀')
+      const NV = fakeDevice('A', { screens, start: 'main' })
+      const rNv = await mk({ A: NV }, { scenarios: unSc, procedures }).run({ items: [{ id: 'NV1' }, { id: 'NV2' }] })
+      assert.deepStrictEqual(rNv.items.map(i => i.status), ['Pass', 'Pass'])
+      assert.deepStrictEqual(NV.st.taps, ['PTT'], '값이 이미 있으면 다음 항목에서 다시 읽지 않는다')
+    }
+
+    // 한글 키보드: 영문이 자모로 들어가면 언어를 바꿔 다시 입력한다
+    {
+      const jamo = v => String(v).replace(/[a-z]/g, c => 'ㅁㅠㅊㅇㄷㄹㅎㅗㅑㅓㅏㅣㅡㅜㅐㅔㅂㄱㄴㅅㅕㅍㅈㅌㅛㅋ'['abcdefghijklmnopqrstuvwxyz'.indexOf(c)])
+      const mkKb = switchOn => {
+        const K = fakeDevice('A', { screens, start: 'main' })
+        Object.assign(K.st, { field: '', hangul: true })
+        K.tap = async () => ({ ok: true })
+        K.type = async v => { K.st.field += K.st.hangul ? jamo(v) : v; return { ok: true, message: `텍스트 입력 (${String(v).length}자)` } }
+        K.find = async () => ({ ok: true, node: { text: K.st.field, label: K.st.field } })
+        K.shell = async c => {
+          K.st.shell.push(c)
+          if (/keyevent 123/.test(c)) K.st.field = ''
+          if (c === `input ${switchOn}`) K.st.hangul = false
+          return { ok: true, out: '' }
+        }
+        return K
+      }
+      const kbSc = new Map([['KB', { id: 'KB', roles: ['A'], pre: [], steps: [{ dev: 'A', do: 'type', sel: { class: 'EditText', index: 0 }, value: 'v55' }], teardown: [] }]])
+      const K1 = mkKb('keyevent 204')
+      const rk = await mk({ A: K1 }, { scenarios: kbSc, procedures }).run({ items: [{ id: 'KB' }] })
+      assert.strictEqual(rk.items[0].status, 'Pass')
+      assert.strictEqual(K1.st.field, 'v55', '언어 전환 키로 바로잡는다')
+      assert.ok(!JSON.stringify(rk.items[0].steps).includes('v55'), '입력값은 기록에 남기지 않는다')
+      const K2 = mkKb('keycombination 59 62')
+      await mk({ A: K2 }, { scenarios: kbSc, procedures }).run({ items: [{ id: 'KB' }] })
+      assert.strictEqual(K2.st.field, 'v55', '언어 전환 키가 안 먹으면 Shift+Space')
+      const K3 = mkKb('없음')
+      const rk3 = await mk({ A: K3 }, { scenarios: kbSc, procedures }).run({ items: [{ id: 'KB' }] })
+      assert.strictEqual(rk3.items[0].status, 'Fail')
+      assert.ok(/키보드를 영문으로/.test(rk3.items[0].reason))
+    }
 
     // 기기별 동시 진행(레인): 1대 항목은 같은 타입 기기 모두에서, 2대 항목은 한 번만
     {
