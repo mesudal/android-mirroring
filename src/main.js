@@ -1736,7 +1736,10 @@ ipcMain.handle('qa:run', async (_, opts = {}) => {
     })
     qaActive = { runner, runId, pendingAsk, logcats }
     logMirror(`[QA] 실행 시작 ${runId}: ${app0.name} ${dutVariant.name} · ${sel.items.length}개 항목${opts.update ? ' · 업데이트 테스트' : ''}`)
-    qaSend('qa:progress', { runId, type: 'run-start', total: sel.items.length, update: !!opts.update })
+    qaSend('qa:progress', {
+      runId, type: 'run-start', total: sel.items.length, update: !!opts.update,
+      devices: Object.fromEntries(Object.entries(roles).map(([k, r]) => [k, r.serial])),   // 역할 → 기기 (화면의 역할 배지용)
+    })
 
     // 실행은 기다리지 않고 돌려보낸다 — 진행은 qa:progress 로 흘린다
     ;(async () => {

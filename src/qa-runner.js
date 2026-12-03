@@ -303,7 +303,8 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
     for (const step of list) {
       checkStop()
       const label = describeStep(step)
-      progress({ type: 'step', itemId: ctx.item.id, part, label })
+      // dev: 이 단계가 조작하는 역할 — 화면에서 "지금 조작 중인 기기" 표시에 쓴다 (기기 없는 단계·동시 실행은 '')
+      progress({ type: 'step', itemId: ctx.item.id, part, label, dev: step.parallel ? '' : (step.dev || '') })
       let r
       try { r = await execStep(step, ctx) } catch (e) {
         if (e instanceof StopRun || e instanceof ItemBlocked) throw e
@@ -379,6 +380,7 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
     }
 
     const usedRoles = sc.roles || ['A']
+    progress({ type: 'item-roles', itemId: item.id, roles: usedRoles })
     const ctx = {
       item, log: res.steps, vars: {}, netOff: {}, answerNote: '', skipped: '',
       accounts: Object.fromEntries(Object.entries(roles).map(([k, v]) => [k, v.account])),

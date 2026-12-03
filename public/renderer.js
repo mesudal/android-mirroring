@@ -975,6 +975,8 @@ const qaAuto = {
   checklist: null, scenarios: [], scenarioErrors: [], accounts: [], latest: {},
   picked: new Set(), running: false, total: 0, done: 0, runId: '', curItem: '',
   runs: [], run: null, ask: null,
+  // 실행 중 화면 표시: 역할 → 기기 시리얼, 이 항목이 쓰는 역할, 지금 조작 중인 역할, 판정 개수
+  roleSerial: {}, itemRoles: [], activeDev: '', counts: {},
 }
 const QA_STATUS_CLASS = { Pass: 'pass', Fail: 'fail', Blocked: 'blocked', Skipped: 'skipped', 'To do': 'todo' }
 const QA_CHANGE_LABEL = { fixed: '수정 확인', regression: '회귀', still: '미해결', new: '처음' }
@@ -1161,12 +1163,54 @@ function setQaRunningUI(running) {
   if (stopBtn) stopBtn.disabled = !running
   const prog = document.getElementById('qaRunProgress')
   if (prog) prog.hidden = !running
+  const global = document.getElementById('qaGlobalBar')
+  if (global) global.hidden = !running
+  if (!running) { qaAuto.roleSerial = {}; qaAuto.itemRoles = []; qaAuto.activeDev = '' }
+  renderQaRoleBadges()
+}
+
+// 미러링 화면의 기기 칸에 "QA 역할 A · 조작 중" 을 붙인다. 화면의 기기 칸 이름(기기 A/B/C)과
+// QA 역할(A/B/C)은 따로라서 — 예: 역할 A 가 "기기 B" 칸의 폰일 수 있다 — 실행 중에는 어느 폰이 어떤 역할인지 보여 준다.
+function renderQaRoleBadges() {
+  for (const device of deviceSlots) {
+    const panel = device.panel
+    if (!panel) continue
+    let badge = panel.querySelector('[data-role="qaRoleBadge"]')
+    const roles = device.serial ? Object.keys(qaAuto.roleSerial).filter(r => qaAuto.roleSerial[r] === device.serial) : []
+    if (!roles.length) { if (badge) badge.hidden = true; continue }
+    if (!badge) {
+      badge = document.createElement('span')
+      badge.className = 'qa-role-badge'
+      badge.dataset.role = 'qaRoleBadge'
+      const after = panel.querySelector('[data-role="slotModel"]')
+      if (after) after.after(badge); else panel.querySelector('.device-panel-head')?.prepend(badge)
+    }
+    const active = roles.includes(qaAuto.activeDev)
+    const used = roles.some(r => qaAuto.itemRoles.includes(r))
+    badge.hidden = false
+    badge.textContent = `QA 역할 ${roles.join('·')}${active ? ' · 조작 중' : used ? ' · 이 항목 사용' : ' · 대기'}`
+    badge.classList.toggle('active', active)
+    badge.classList.toggle('idle', !active && !used)
+    badge.title = roles.includes('A') ? '역할 A = 시험 대상 기기. 기기 1대 항목은 이 기기에서만 돈다' : '상대방 역할 — 기기 2대 이상 항목에서만 쓴다'
+  }
 }
 
 function setQaProgress(text) {
   setText('qaRunNow', text)
+  const pct = `${qaAuto.total ? Math.min(100, Math.round(qaAuto.done / qaAuto.total * 100)) : 0}%`
   const bar = document.getElementById('qaRunBar')
-  if (bar) bar.style.width = `${qaAuto.total ? Math.min(100, Math.round(qaAuto.done / qaAuto.total * 100)) : 0}%`
+  if (bar) bar.style.width = pct
+  // 어느 탭에서든 보이는 아래쪽 진행 줄
+  const fill = document.getElementById('qaGlobalFill')
+  if (fill) fill.style.width = pct
+  setText('qaGlobalText', text)
+  const c = qaAuto.counts
+  setText('qaGlobalCounts', `${qaAuto.done}/${qaAuto.total} · Pass ${c.Pass || 0} · Fail ${c.Fail || 0} · Blocked ${c.Blocked || 0}${c.Skipped ? ` · Skipped ${c.Skipped}` : ''}`)
+}
+
+function openQaPageFromBar() {
+  const tab = [...document.querySelectorAll('.tool-tab')].find(t => /switchPage\('qa'/.test(t.getAttribute('onclick') || ''))
+  switchPage('qa', tab)
 }
 
 async function startQaRun() {
@@ -1204,6 +1248,10 @@ function onQaProgress(e) {
       qaAuto.runId = e.runId
       qaAuto.total = e.total
       qaAuto.done = 0
+      qaAuto.counts = {}
+      qaAuto.roleSerial = e.devices || {}
+      qaAuto.itemRoles = []
+      qaAuto.activeDev = ''
       setQaRunningUI(true)
       setQaProgress(e.update ? '업데이트 테스트 시작' : '시작')
       break
@@ -1216,7 +1264,13 @@ function onQaProgress(e) {
       qaAuto.curItem = `${e.phase ? `[${QA_PHASE_LABEL[e.phase] || e.phase}] ` : ''}${e.itemId}${e.title ? ` ${e.title}` : ''}`
       setQaProgress(`${qaAuto.done + 1}/${qaAuto.total} ${qaAuto.curItem}`)
       break
+    case 'item-roles':
+      qaAuto.itemRoles = e.roles || []
+      qaAuto.activeDev = ''
+      renderQaRoleBadges()
+      break
     case 'step':
+      if (e.dev !== undefined && e.dev !== qaAuto.activeDev) { qaAuto.activeDev = e.dev; renderQaRoleBadges() }
       setQaProgress(`${qaAuto.done + 1}/${qaAuto.total} ${qaAuto.curItem} — ${e.label}`)
       break
     case 'waiting':
@@ -1224,6 +1278,7 @@ function onQaProgress(e) {
       break
     case 'item-end':
       qaAuto.done++
+      qaAuto.counts[e.status] = (qaAuto.counts[e.status] || 0) + 1
       setQaProgress(`${qaAuto.done}/${qaAuto.total} ${e.itemId} → ${e.status}${e.reason ? ` (${e.reason.slice(0, 60)})` : ''}`)
       break
     case 'log':
