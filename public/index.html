@@ -390,6 +390,8 @@
                 </select>
                 <label class="qa-check"><input type="checkbox" id="qaManualUnscripted" checked onchange="onQaRunOptionChange()">
                   시나리오 없는 항목은 사람이 판정</label>
+                <label class="qa-check"><input type="checkbox" id="qaRunLanes" checked onchange="onQaRunOptionChange()">
+                  기기 1대 항목은 연결된 기기 모두에서 동시에 <span class="qa-hint">같은 앱 타입 기기마다 · 2대 항목은 그다음에</span></label>
               </details>
               <div class="qa-auto-info" id="qaRunPreview">—</div>
               <div class="qa-auto-actions">
@@ -1118,6 +1120,18 @@
           style="font-size:11px; color:var(--muted); font-family:monospace; white-space:pre-wrap; word-break:break-all; margin:0; user-select:text;-webkit-user-select:text;cursor:text;">정보를 불러오는 중입니다...</pre>
       </div>
     </div>
+  </div>
+
+  <!-- QA 실행 중 진행 줄: 미러링 화면을 보고 있어도 보이게 창 아래쪽에 띄운다 -->
+  <div class="qa-global" id="qaGlobalBar" hidden>
+    <div class="qa-global-row">
+      <i class="ti ti-player-play"></i>
+      <span class="qa-global-text" id="qaGlobalText"></span>
+      <span class="qa-global-counts" id="qaGlobalCounts"></span>
+      <button class="btn-sm" onclick="openQaPageFromBar()" title="QA 탭에서 자세히 보기"><i class="ti ti-checklist"></i>QA</button>
+      <button class="btn-sm" onclick="stopQaRun()" title="지금 항목의 정리 단계를 마치고 멈춥니다"><i class="ti ti-player-stop"></i>중단</button>
+    </div>
+    <div class="qa-run-bar"><div id="qaGlobalFill"></div></div>
   </div>
 
   <div class="overlay update-overlay" id="updateOverlay">

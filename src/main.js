@@ -1708,7 +1708,9 @@ ipcMain.handle('qa:run', async (_, opts = {}) => {
     const pendingAsk = new Map()
     let askSeq = 0
 
-    const runner = qaRunner.createRunner({
+    // 기본은 기기별 동시 진행: 1대 항목을 같은 앱 타입 기기 모두에서 동시에 돌리고 2대 항목은 그다음에 한 번 (qa-runner createLaneRunner)
+    const makeRunner = opts.lanes === false ? qaRunner.createRunner : qaRunner.createLaneRunner
+    const runner = makeRunner({
       roles,
       scenarios: sel.scenarios,
       procedures: loadQaScenarios(app0.id).procedures,
@@ -1736,7 +1738,10 @@ ipcMain.handle('qa:run', async (_, opts = {}) => {
     })
     qaActive = { runner, runId, pendingAsk, logcats }
     logMirror(`[QA] 실행 시작 ${runId}: ${app0.name} ${dutVariant.name} · ${sel.items.length}개 항목${opts.update ? ' · 업데이트 테스트' : ''}`)
-    qaSend('qa:progress', { runId, type: 'run-start', total: sel.items.length, update: !!opts.update })
+    qaSend('qa:progress', {
+      runId, type: 'run-start', total: sel.items.length, update: !!opts.update,
+      devices: Object.fromEntries(Object.entries(roles).map(([k, r]) => [k, r.serial])),   // 역할 → 기기 (화면의 역할 배지용)
+    })
 
     // 실행은 기다리지 않고 돌려보낸다 — 진행은 qa:progress 로 흘린다
     ;(async () => {
