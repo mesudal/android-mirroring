@@ -48,6 +48,7 @@ function detectCrash(lines, pkg) {
 function describeStep(step) {
   if (!step) return '?'
   if (step.parallel) return `동시 실행 ${step.parallel.length}갈래`
+  if (step.if) return `[${step.dev || '?'}] 보이면(${qx.describeSelector(step.if)}) → ${(step.then || []).length}단계`
   const name = step.do || step.expect
   const parts = [step.dev ? `[${step.dev}]` : '', step.expect ? `확인:${name}` : name]
   if (step.sel) parts.push(qx.describeSelector(step.sel))
@@ -114,6 +115,27 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
     return r
   }
 
+  // adb input text 는 기기 키보드 언어를 탄다 — 삼성 키보드가 한글이면 영문이 자모로 들어간다(v55 → ㅍ55).
+  // 입력란 글자에 한글이 보이면 지우고 키보드 언어를 바꿔(언어 전환 키 → 안 되면 Shift+Space) 다시 입력한다.
+  // 비밀번호란은 ●● 로만 보여 확인할 수 없다 — 앞 입력란에서 언어가 바로잡히므로 순서대로 쓰면 된다.
+  // 입력한 값은 메시지에 남기지 않는다 (비밀번호일 수 있다).
+  async function retypeIfHangul(d, s, typed) {
+    const HANGUL = /[ㄱ-ㆎ가-힣]/
+    const read = async () => { const f = await d.find(s.sel); return f.ok ? String(f.node?.text ?? f.node?.label ?? '') : null }
+    let text = await read()
+    if (text === null || !HANGUL.test(text)) return typed
+    for (const sw of ['204', 'keycombination 59 62']) {
+      await d.shell(`input keyevent 123 ${Array(text.length + 4).fill(67).join(' ')}`)   // 끝으로 이동 후 지우기
+      await d.shell(sw === '204' ? 'input keyevent 204' : `input ${sw}`)
+      await sleep(opts.settleMs)
+      const again = await d.type(s.value)
+      if (!again.ok) return again
+      text = await read()
+      if (text !== null && !HANGUL.test(text)) return { ok: true, message: `${typed.message} — 키보드가 한글이라 영문으로 바꿔 다시 입력` }
+    }
+    return { ok: false, message: '키보드가 한글 상태라 영문이 자모로 입력됩니다 — 기기 키보드를 영문으로 바꿔 주세요' }
+  }
+
   // 단계 하나. 성공이면 { ok:true, message }, 실패면 { ok:false, message }.
   async function execStep(step, ctx) {
     checkStop()
@@ -125,6 +147,14 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
       })))
       const bad = results.find(r => !r.ok)
       return bad || { ok: true, message: '동시 실행 완료' }
+    }
+    if (step.if) {
+      // 조건부: 셀렉터가 보일 때만 then 을 돈다. 안 보이면 통과(건너뜀)
+      const cond = bindStep({ dev: step.dev, do: 'tap', sel: step.if }, { dev: step.dev, accounts: ctx.accounts, pkgs: ctx.pkgs, vars: ctx.vars })
+      const f = await roleOf(step.dev).driver.waitFor(cond.sel, { timeout: step.timeout ?? 3000 })
+      if (!f.ok) return { ok: true, message: `조건 안 맞음 — 건너뜀 (${qx.describeSelector(cond.sel)})` }
+      const r = await runSeq(step.then, ctx)
+      return r.ok ? { ok: true, message: `조건 맞음 — ${step.then.length}단계 실행` } : { ok: false, message: r.message }
     }
 
     const s = bindStep(step, { dev: step.dev, accounts: ctx.accounts, pkgs: ctx.pkgs, vars: ctx.vars })
@@ -161,6 +191,7 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
         case 'type': {
           if (s.sel) { const t = await d.tap(s.sel, waitOpts); if (!t.ok) { r = t; break } await sleep(opts.settleMs) }
           r = await d.type(s.value)
+          if (r.ok && s.sel && /[A-Za-z]/.test(String(s.value))) r = await retypeIfHangul(d, s, r)
           break
         }
         case 'key': r = await d.key(s.key); break
@@ -902,6 +933,57 @@ if (require.main === module) {
     const after = r10.items.find(i => i.id === 'U_NORMAL')
     assert.strictEqual(after.status, 'Blocked')
     assert.ok(after.reason.includes('INSTALL_FAILED_UPDATE_INCOMPATIBLE'))
+
+    // 조건부 단계: 보이면 then 실행, 안 보이면 건너뛰고 통과
+    {
+      const ifSc = new Map(Object.entries({
+        IF_RUN: { id: 'IF_RUN', roles: ['A'], pre: [], steps: [{ if: { text: '이메일 로그인' }, dev: 'A', timeout: 10, then: [{ dev: 'A', do: 'tap', sel: { text: '로그인' } }] }, { dev: 'A', expect: 'visible', sel: { text: '채널 test1' } }], teardown: [] },
+        IF_FAIL: { id: 'IF_FAIL', roles: ['A'], pre: [], steps: [{ if: { text: '이메일 로그인' }, dev: 'A', timeout: 10, then: [{ dev: 'A', do: 'tap', sel: { text: '없는 버튼' }, timeout: 10 }] }], teardown: [] },
+      }))
+      const IL = fakeDevice('A', { screens, start: 'login', transitions: { 로그인: 'main' } })
+      const rIf = await mk({ A: IL }, { scenarios: ifSc, procedures }).run({ items: [{ id: 'IF_RUN' }] })
+      assert.strictEqual(rIf.items[0].status, 'Pass', '로그인 화면이면 로그인하고 메인으로')
+      assert.deepStrictEqual(IL.st.taps, ['로그인'])
+      const IM = fakeDevice('A', { screens, start: 'main' })
+      const rIf2 = await mk({ A: IM }, { scenarios: ifSc, procedures }).run({ items: [{ id: 'IF_RUN' }] })
+      assert.strictEqual(rIf2.items[0].status, 'Pass', '이미 메인이면 건너뛴다')
+      assert.deepStrictEqual(IM.st.taps, [], '조건이 안 맞으면 then 을 돌지 않는다')
+      assert.ok(rIf2.items[0].steps.some(st => /조건 안 맞음/.test(st.message)))
+      const rIf3 = await mk({ A: fakeDevice('A', { screens, start: 'login' }) }, { scenarios: ifSc, procedures }).run({ items: [{ id: 'IF_FAIL' }] })
+      assert.strictEqual(rIf3.items[0].status, 'Fail', 'then 이 실패하면 단계 실패')
+    }
+
+    // 한글 키보드: 영문이 자모로 들어가면 언어를 바꿔 다시 입력한다
+    {
+      const jamo = v => String(v).replace(/[a-z]/g, c => 'ㅁㅠㅊㅇㄷㄹㅎㅗㅑㅓㅏㅣㅡㅜㅐㅔㅂㄱㄴㅅㅕㅍㅈㅌㅛㅋ'['abcdefghijklmnopqrstuvwxyz'.indexOf(c)])
+      const mkKb = switchOn => {
+        const K = fakeDevice('A', { screens, start: 'main' })
+        Object.assign(K.st, { field: '', hangul: true })
+        K.tap = async () => ({ ok: true })
+        K.type = async v => { K.st.field += K.st.hangul ? jamo(v) : v; return { ok: true, message: `텍스트 입력 (${String(v).length}자)` } }
+        K.find = async () => ({ ok: true, node: { text: K.st.field, label: K.st.field } })
+        K.shell = async c => {
+          K.st.shell.push(c)
+          if (/keyevent 123/.test(c)) K.st.field = ''
+          if (c === `input ${switchOn}`) K.st.hangul = false
+          return { ok: true, out: '' }
+        }
+        return K
+      }
+      const kbSc = new Map([['KB', { id: 'KB', roles: ['A'], pre: [], steps: [{ dev: 'A', do: 'type', sel: { class: 'EditText', index: 0 }, value: 'v55' }], teardown: [] }]])
+      const K1 = mkKb('keyevent 204')
+      const rk = await mk({ A: K1 }, { scenarios: kbSc, procedures }).run({ items: [{ id: 'KB' }] })
+      assert.strictEqual(rk.items[0].status, 'Pass')
+      assert.strictEqual(K1.st.field, 'v55', '언어 전환 키로 바로잡는다')
+      assert.ok(!JSON.stringify(rk.items[0].steps).includes('v55'), '입력값은 기록에 남기지 않는다')
+      const K2 = mkKb('keycombination 59 62')
+      await mk({ A: K2 }, { scenarios: kbSc, procedures }).run({ items: [{ id: 'KB' }] })
+      assert.strictEqual(K2.st.field, 'v55', '언어 전환 키가 안 먹으면 Shift+Space')
+      const K3 = mkKb('없음')
+      const rk3 = await mk({ A: K3 }, { scenarios: kbSc, procedures }).run({ items: [{ id: 'KB' }] })
+      assert.strictEqual(rk3.items[0].status, 'Fail')
+      assert.ok(/키보드를 영문으로/.test(rk3.items[0].reason))
+    }
 
     // 기기별 동시 진행(레인): 1대 항목은 같은 타입 기기 모두에서, 2대 항목은 한 번만
     {

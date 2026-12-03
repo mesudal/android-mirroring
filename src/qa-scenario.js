@@ -95,6 +95,17 @@ function stepErrors(step, path, roles, procedures) {
     })
     return errs
   }
+  // 조건부: { if: <셀렉터>, dev, then: [단계…], timeout? } — 셀렉터가 보일 때만 then 을 돈다 (안 보이면 통과로 건너뜀)
+  if (step.if !== undefined) {
+    const e = qx.selectorError(step.if)
+    if (e) add(`if 셀렉터 — ${e}`)
+    if (!step.dev) add('if — dev(역할)가 필요합니다')
+    else if (roles && !roles.includes(step.dev) && !String(step.dev).startsWith('$')) add(`if — 역할 ${step.dev} 가 roles 에 없습니다`)
+    if (step.timeout !== undefined && !(isNum(step.timeout) && step.timeout >= 0)) add('if — timeout 은 0 이상의 숫자입니다')
+    if (!Array.isArray(step.then) || !step.then.length) add('if — then 단계 배열이 필요합니다')
+    else step.then.forEach((s, i) => errs.push(...stepErrors(s, `${path}.then[${i}]`, roles, procedures)))
+    return errs
+  }
   if (step.use !== undefined) {
     if (typeof step.use !== 'string' || !step.use) add('use 는 공통 절차 이름입니다')
     else if (procedures && !procedures[step.use]) add(`공통 절차 "${step.use}" 가 없습니다`)
@@ -168,6 +179,8 @@ function expandSteps(steps, procedures, depth = 0) {
         const bound = JSON.parse(JSON.stringify(body), (k, v) => (v === '$dev' ? dev : v))
         out.push(...expandSteps(bound, procedures, depth + 1).map(s => ({ ...s, _from: step.use })))
       }
+    } else if (step && step.if && Array.isArray(step.then)) {
+      out.push({ ...step, then: expandSteps(step.then, procedures, depth + 1) })
     } else if (step && Array.isArray(step.parallel)) {
       out.push({ ...step, parallel: step.parallel.map(b => (Array.isArray(b) ? expandSteps(b, procedures, depth + 1) : expandSteps([b], procedures, depth + 1))) })
     } else out.push(step)

@@ -1,141 +1,969 @@
 {
-  "_설명": "단체용 사용자 기본 시나리오 (데이터 삭제 없음). 2026-12-02 SM-G991N(A)·SM-G986N(B) · v1.0.13(60) · 같은 테스트 채널에 두 계정 로그인 상태 실측. PTT 모드는 '토글'(한 번 눌러 시작, 가운데를 다시 눌러 종료) 기준 — 송신 중에는 PTT 버튼 이름이 화면 구조에서 사라져 종료는 화면 비율 좌표로 누른다. 송신 중 = '숫자⏎남은시간', 수신 중 = '🔒⏎주행속도⏎숫자⏎남은시간' + 상단 송신자 닉네임. 소리 재생(audioPlaying)은 한 번 수신한 뒤로 계속 '재생 중'으로 잡혀 판정에 쓰지 않는다.",
+  "_설명": "단체용 사용자 기본 시나리오 (데이터 삭제 없음). 2026-12-02 SM-G991N(A)·SM-G986N(B) · v1.0.13(60) · 같은 테스트 채널에 두 계정 로그인 상태 실측. PTT 모드는 '토글'(한 번 눌러 시작, 가운데를 다시 눌러 종료) 기준 — 송신 중에는 PTT 버튼 이름이 화면 구조에서 사라져 종료는 화면 비율 좌표로 누른다. 송신 중 = '숫자⏎남은시간', 수신 중 = '🔒⏎주행속도⏎숫자⏎남은시간' + 상단 송신자 닉네임. 소리 재생(audioPlaying)은 한 번 수신한 뒤로 계속 '재생 중'으로 잡혀 판정에 쓰지 않는다. \"메인 화면\" 절차는 로그아웃·동의·권한 화면이면 데이터를 지우고 처음부터 아이디 로그인한다($account.company·id·password — 역할마다 테스트 계정 배정).",
   "procedures": {
     "메인 화면": [
-      { "dev": "$dev", "do": "launch" },
-      { "dev": "$dev", "do": "tap", "sel": { "text": "뒤로", "class": "Button" }, "timeout": 1500, "optional": true },
-      { "dev": "$dev", "do": "tap", "sel": { "text": "뒤로", "class": "Button" }, "timeout": 1500, "optional": true },
-      { "dev": "$dev", "do": "tap", "sel": { "text": "확인", "class": "Button" }, "timeout": 4000, "optional": true },
-      { "dev": "$dev", "do": "tap", "sel": { "text": "탭 2개 중 1번째" }, "timeout": 3000, "optional": true },
-      { "dev": "$dev", "expect": "visible", "sel": { "text": "눌러서 말하기" }, "timeout": 20000 }
+      {
+        "dev": "$dev",
+        "do": "launch"
+      },
+      {
+        "dev": "$dev",
+        "do": "tap",
+        "sel": {
+          "text": "뒤로",
+          "class": "Button"
+        },
+        "timeout": 1500,
+        "optional": true
+      },
+      {
+        "dev": "$dev",
+        "do": "tap",
+        "sel": {
+          "text": "뒤로",
+          "class": "Button"
+        },
+        "timeout": 1500,
+        "optional": true
+      },
+      {
+        "dev": "$dev",
+        "do": "tap",
+        "sel": {
+          "text": "확인",
+          "class": "Button"
+        },
+        "timeout": 4000,
+        "optional": true
+      },
+      {
+        "dev": "$dev",
+        "do": "tap",
+        "sel": {
+          "text": "탭 2개 중 1번째"
+        },
+        "timeout": 3000,
+        "optional": true
+      },
+      {
+        "dev": "$dev",
+        "expect": "visible",
+        "sel": {
+          "textMatches": "^(눌러서 말하기|전화번호로 로그인|아이디 로그인|동의하기|서비스 이용 동의|배터리 사용량 최적화 중지|다른 앱 위에 표시)$|필요한 권한입니다|허용하시겠습니까"
+        },
+        "timeout": 20000
+      },
+      {
+        "if": {
+          "textMatches": "^(전화번호로 로그인|아이디 로그인|동의하기|서비스 이용 동의|배터리 사용량 최적화 중지|다른 앱 위에 표시)$|필요한 권한입니다|허용하시겠습니까"
+        },
+        "dev": "$dev",
+        "timeout": 500,
+        "then": [
+          {
+            "use": "단체용 처음부터 로그인",
+            "dev": "$dev"
+          }
+        ]
+      },
+      {
+        "dev": "$dev",
+        "do": "tap",
+        "sel": {
+          "text": "탭 2개 중 1번째"
+        },
+        "timeout": 3000,
+        "optional": true
+      },
+      {
+        "dev": "$dev",
+        "expect": "visible",
+        "sel": {
+          "text": "눌러서 말하기"
+        },
+        "timeout": 20000
+      }
     ],
     "송신 시작": [
-      { "dev": "$dev", "do": "tap", "sel": { "text": "눌러서 말하기" } },
-      { "dev": "$dev", "expect": "visible", "sel": { "textMatches": "^\\d+\\s남은시간$" }, "timeout": 5000 }
+      {
+        "dev": "$dev",
+        "do": "tap",
+        "sel": {
+          "text": "눌러서 말하기"
+        }
+      },
+      {
+        "dev": "$dev",
+        "expect": "visible",
+        "sel": {
+          "textMatches": "^\\d+\\s남은시간$"
+        },
+        "timeout": 5000
+      }
     ],
     "송신 종료": [
-      { "dev": "$dev", "do": "tapAt", "xy": [0.5, 0.62] },
-      { "dev": "$dev", "expect": "visible", "sel": { "text": "눌러서 말하기" }, "timeout": 5000 }
+      {
+        "dev": "$dev",
+        "do": "tapAt",
+        "xy": [
+          0.5,
+          0.62
+        ]
+      },
+      {
+        "dev": "$dev",
+        "expect": "visible",
+        "sel": {
+          "text": "눌러서 말하기"
+        },
+        "timeout": 5000
+      }
     ],
     "수신 중": [
-      { "dev": "$dev", "expect": "visible", "sel": { "textMatches": "주행속도\\s\\d+\\s남은시간$" }, "timeout": 5000 },
-      { "dev": "$dev", "expect": "gone", "sel": { "text": "눌러서 말하기" } }
+      {
+        "dev": "$dev",
+        "expect": "visible",
+        "sel": {
+          "textMatches": "주행속도\\s\\d+\\s남은시간$"
+        },
+        "timeout": 5000
+      },
+      {
+        "dev": "$dev",
+        "expect": "gone",
+        "sel": {
+          "text": "눌러서 말하기"
+        }
+      }
     ],
     "대기 상태": [
-      { "dev": "$dev", "expect": "visible", "sel": { "text": "눌러서 말하기" }, "timeout": 5000 },
-      { "dev": "$dev", "expect": "gone", "sel": { "textContains": "남은시간" } }
+      {
+        "dev": "$dev",
+        "expect": "visible",
+        "sel": {
+          "text": "눌러서 말하기"
+        },
+        "timeout": 5000
+      },
+      {
+        "dev": "$dev",
+        "expect": "gone",
+        "sel": {
+          "textContains": "남은시간"
+        }
+      }
     ],
     "강제 정리": [
-      { "dev": "$dev", "do": "stop" },
-      { "use": "메인 화면", "dev": "$dev" }
+      {
+        "dev": "$dev",
+        "do": "stop"
+      },
+      {
+        "use": "메인 화면",
+        "dev": "$dev"
+      }
+    ],
+    "단체용 최초 실행": [
+      {
+        "dev": "$dev",
+        "do": "stop"
+      },
+      {
+        "dev": "$dev",
+        "do": "clearData"
+      },
+      {
+        "dev": "$dev",
+        "do": "adb",
+        "cmd": "appops set net.zerotalk.user SYSTEM_ALERT_WINDOW allow",
+        "optional": true
+      },
+      {
+        "dev": "$dev",
+        "do": "adb",
+        "cmd": "dumpsys deviceidle whitelist -net.zerotalk.user",
+        "optional": true
+      },
+      {
+        "dev": "$dev",
+        "do": "launch"
+      }
+    ],
+    "단체용 약관 동의": [
+      {
+        "dev": "$dev",
+        "do": "tap",
+        "sel": {
+          "text": "동의하기"
+        },
+        "timeout": 15000
+      },
+      {
+        "dev": "$dev",
+        "do": "tap",
+        "sel": {
+          "text": "서비스 이용약관",
+          "class": "CheckBox",
+          "at": [
+            0.09,
+            0.5
+          ]
+        },
+        "timeout": 5000
+      },
+      {
+        "dev": "$dev",
+        "do": "tap",
+        "sel": {
+          "text": "개인정보 처리방침",
+          "class": "CheckBox",
+          "at": [
+            0.09,
+            0.5
+          ]
+        }
+      },
+      {
+        "dev": "$dev",
+        "do": "tap",
+        "sel": {
+          "text": "동의하고 시작하기",
+          "clickable": true
+        },
+        "timeout": 3000
+      }
+    ],
+    "단체용 시스템 권한 허용": [
+      {
+        "dev": "$dev",
+        "do": "tap",
+        "sel": {
+          "text": "다음"
+        },
+        "timeout": 10000
+      },
+      {
+        "dev": "$dev",
+        "do": "tap",
+        "sel": {
+          "textMatches": "^(앱 사용 중에만 허용|허용)$"
+        },
+        "timeout": 5000,
+        "optional": true
+      },
+      {
+        "dev": "$dev",
+        "do": "tap",
+        "sel": {
+          "textMatches": "^(앱 사용 중에만 허용|허용)$"
+        },
+        "timeout": 5000,
+        "optional": true
+      },
+      {
+        "dev": "$dev",
+        "do": "tap",
+        "sel": {
+          "textMatches": "^(앱 사용 중에만 허용|허용)$"
+        },
+        "timeout": 5000,
+        "optional": true
+      },
+      {
+        "dev": "$dev",
+        "do": "tap",
+        "sel": {
+          "textMatches": "^(앱 사용 중에만 허용|허용)$"
+        },
+        "timeout": 5000,
+        "optional": true
+      },
+      {
+        "dev": "$dev",
+        "do": "tap",
+        "sel": {
+          "textMatches": "^(앱 사용 중에만 허용|허용)$"
+        },
+        "timeout": 5000,
+        "optional": true
+      }
+    ],
+    "단체용 시스템 권한 거부": [
+      {
+        "dev": "$dev",
+        "do": "tap",
+        "sel": {
+          "text": "다음"
+        },
+        "timeout": 10000
+      },
+      {
+        "dev": "$dev",
+        "do": "tap",
+        "sel": {
+          "text": "허용 안함"
+        },
+        "timeout": 5000,
+        "optional": true
+      },
+      {
+        "dev": "$dev",
+        "do": "tap",
+        "sel": {
+          "text": "허용 안함"
+        },
+        "timeout": 5000,
+        "optional": true
+      },
+      {
+        "dev": "$dev",
+        "do": "tap",
+        "sel": {
+          "text": "허용 안함"
+        },
+        "timeout": 5000,
+        "optional": true
+      },
+      {
+        "dev": "$dev",
+        "do": "tap",
+        "sel": {
+          "text": "허용 안함"
+        },
+        "timeout": 5000,
+        "optional": true
+      },
+      {
+        "dev": "$dev",
+        "do": "tap",
+        "sel": {
+          "text": "허용 안함"
+        },
+        "timeout": 5000,
+        "optional": true
+      },
+      {
+        "dev": "$dev",
+        "do": "tap",
+        "sel": {
+          "text": "허용 안함"
+        },
+        "timeout": 5000,
+        "optional": true
+      }
+    ],
+    "단체용 로그인 화면까지": [
+      {
+        "use": "단체용 최초 실행",
+        "dev": "$dev"
+      },
+      {
+        "use": "단체용 약관 동의",
+        "dev": "$dev"
+      },
+      {
+        "use": "단체용 시스템 권한 허용",
+        "dev": "$dev"
+      },
+      {
+        "dev": "$dev",
+        "do": "tap",
+        "sel": {
+          "text": "허용"
+        },
+        "timeout": 8000,
+        "optional": true
+      },
+      {
+        "dev": "$dev",
+        "expect": "visible",
+        "sel": {
+          "text": "전화번호로 로그인"
+        },
+        "timeout": 15000
+      }
+    ],
+    "단체용 아이디 로그인": [
+      {
+        "dev": "$dev",
+        "do": "tap",
+        "sel": {
+          "text": "아이디 로그인"
+        },
+        "timeout": 10000
+      },
+      {
+        "dev": "$dev",
+        "do": "type",
+        "sel": {
+          "class": "EditText",
+          "index": 0
+        },
+        "value": "$account.company",
+        "timeout": 5000
+      },
+      {
+        "dev": "$dev",
+        "do": "type",
+        "sel": {
+          "class": "EditText",
+          "index": 1
+        },
+        "value": "$account.id"
+      },
+      {
+        "dev": "$dev",
+        "do": "type",
+        "sel": {
+          "class": "EditText",
+          "index": 2
+        },
+        "value": "$account.password"
+      },
+      {
+        "dev": "$dev",
+        "do": "tap",
+        "sel": {
+          "text": "로그인",
+          "clickable": true
+        }
+      },
+      {
+        "dev": "$dev",
+        "do": "tap",
+        "sel": {
+          "text": "확인",
+          "class": "Button"
+        },
+        "timeout": 8000,
+        "optional": true
+      },
+      {
+        "dev": "$dev",
+        "expect": "visible",
+        "sel": {
+          "text": "눌러서 말하기"
+        },
+        "timeout": 20000
+      }
+    ],
+    "단체용 처음부터 로그인": [
+      {
+        "use": "단체용 최초 실행",
+        "dev": "$dev"
+      },
+      {
+        "use": "단체용 약관 동의",
+        "dev": "$dev"
+      },
+      {
+        "use": "단체용 시스템 권한 허용",
+        "dev": "$dev"
+      },
+      {
+        "dev": "$dev",
+        "do": "tap",
+        "sel": {
+          "text": "허용"
+        },
+        "timeout": 8000,
+        "optional": true
+      },
+      {
+        "dev": "$dev",
+        "expect": "visible",
+        "sel": {
+          "text": "전화번호로 로그인"
+        },
+        "timeout": 15000
+      },
+      {
+        "use": "단체용 아이디 로그인",
+        "dev": "$dev"
+      }
     ]
   },
   "scenarios": [
     {
-      "id": "ZRT_AAA_010", "title": "두 번째 실행", "mode": "auto", "roles": ["A"], "variants": ["user"],
+      "id": "ZRT_AAA_010",
+      "title": "두 번째 실행",
+      "mode": "auto",
+      "roles": [
+        "A"
+      ],
+      "variants": [
+        "user"
+      ],
       "pre": [
-        { "dev": "A", "do": "launch" },
-        { "dev": "A", "expect": "visible", "sel": { "textMatches": "^(눌러서 말하기|전화번호로 로그인|확인)$" }, "timeout": 20000 }
+        {
+          "dev": "A",
+          "do": "launch"
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "textMatches": "^(눌러서 말하기|전화번호로 로그인|확인)$"
+          },
+          "timeout": 20000
+        }
       ],
       "steps": [
-        { "dev": "A", "do": "stop" },
-        { "dev": "A", "do": "launch" },
-        { "dev": "A", "expect": "visible", "sel": { "textMatches": "^(눌러서 말하기|전화번호로 로그인|확인)$" }, "timeout": 20000 },
-        { "dev": "A", "expect": "gone", "sel": { "textContains": "동의" } },
-        { "dev": "A", "expect": "gone", "sel": { "textContains": "필요한 권한" } }
+        {
+          "dev": "A",
+          "do": "stop"
+        },
+        {
+          "dev": "A",
+          "do": "launch"
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "textMatches": "^(눌러서 말하기|전화번호로 로그인|확인)$"
+          },
+          "timeout": 20000
+        },
+        {
+          "dev": "A",
+          "expect": "gone",
+          "sel": {
+            "textContains": "동의"
+          }
+        },
+        {
+          "dev": "A",
+          "expect": "gone",
+          "sel": {
+            "textContains": "필요한 권한"
+          }
+        }
       ],
       "teardown": []
     },
     {
-      "id": "ZRT_BDA_001", "title": "자동 로그인", "mode": "auto", "roles": ["A"], "variants": ["user"],
-      "pre": [ { "use": "메인 화면", "dev": "A" } ],
+      "id": "ZRT_BDA_001",
+      "title": "자동 로그인",
+      "mode": "auto",
+      "roles": [
+        "A"
+      ],
+      "variants": [
+        "user"
+      ],
+      "pre": [
+        {
+          "use": "메인 화면",
+          "dev": "A"
+        }
+      ],
       "steps": [
-        { "dev": "A", "do": "stop" },
-        { "use": "메인 화면", "dev": "A" },
-        { "dev": "A", "expect": "visible", "sel": { "textContains": "접속자" } },
-        { "dev": "A", "expect": "visible", "sel": { "textContains": "채널" } },
-        { "dev": "A", "expect": "gone", "sel": { "textContains": "로그인" } }
+        {
+          "dev": "A",
+          "do": "stop"
+        },
+        {
+          "use": "메인 화면",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "textContains": "접속자"
+          }
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "textContains": "채널"
+          }
+        },
+        {
+          "dev": "A",
+          "expect": "gone",
+          "sel": {
+            "textContains": "로그인"
+          }
+        }
       ],
       "teardown": []
     },
     {
-      "id": "ZRT_CAA_001", "title": "화면별 PTT 송신 (메인 자동 · 나머지 확인)", "mode": "semi", "roles": ["A", "B"], "variants": ["user"],
-      "pre": [ { "use": "메인 화면", "dev": "A" }, { "use": "메인 화면", "dev": "B" } ],
-      "steps": [
-        { "use": "송신 시작", "dev": "A" },
-        { "use": "수신 중", "dev": "B" },
-        { "dev": "A", "do": "sleep", "ms": 2000 },
-        { "use": "송신 종료", "dev": "A" },
-        { "use": "대기 상태", "dev": "B" },
-        { "do": "ask", "message": "메인 화면 송신은 자동으로 확인했습니다 (B 가 A 의 송신을 수신 표시).\n지도 / 1:1대화 화면에서도 A 의 PTT 로 송신해 B 에 들리는지 확인해 주세요." }
+      "id": "ZRT_CAA_001",
+      "title": "화면별 PTT 송신 (메인 자동 · 나머지 확인)",
+      "mode": "semi",
+      "roles": [
+        "A",
+        "B"
       ],
-      "teardown": [ { "use": "강제 정리", "dev": "A" } ]
+      "variants": [
+        "user"
+      ],
+      "pre": [
+        {
+          "use": "메인 화면",
+          "dev": "A"
+        },
+        {
+          "use": "메인 화면",
+          "dev": "B"
+        }
+      ],
+      "steps": [
+        {
+          "use": "송신 시작",
+          "dev": "A"
+        },
+        {
+          "use": "수신 중",
+          "dev": "B"
+        },
+        {
+          "dev": "A",
+          "do": "sleep",
+          "ms": 2000
+        },
+        {
+          "use": "송신 종료",
+          "dev": "A"
+        },
+        {
+          "use": "대기 상태",
+          "dev": "B"
+        },
+        {
+          "do": "ask",
+          "message": "메인 화면 송신은 자동으로 확인했습니다 (B 가 A 의 송신을 수신 표시).\n지도 / 1:1대화 화면에서도 A 의 PTT 로 송신해 B 에 들리는지 확인해 주세요."
+        }
+      ],
+      "teardown": [
+        {
+          "use": "강제 정리",
+          "dev": "A"
+        }
+      ]
     },
     {
-      "id": "ZRT_CAA_002", "title": "화면별 음성 수신 (메인 자동 · 나머지 확인)", "mode": "semi", "roles": ["A", "B"], "variants": ["user"],
-      "pre": [ { "use": "메인 화면", "dev": "A" }, { "use": "메인 화면", "dev": "B" } ],
-      "steps": [
-        { "use": "송신 시작", "dev": "B" },
-        { "use": "수신 중", "dev": "A" },
-        { "dev": "B", "do": "sleep", "ms": 2000 },
-        { "use": "송신 종료", "dev": "B" },
-        { "use": "대기 상태", "dev": "A" },
-        { "do": "ask", "message": "메인 화면 수신은 자동으로 확인했습니다 (A 에 B 의 수신 표시).\n지도 / 1:1대화 / 백그라운드(홈 화면) 상태에서도 B 의 송신이 A 에 들리는지 확인해 주세요." }
+      "id": "ZRT_CAA_002",
+      "title": "화면별 음성 수신 (메인 자동 · 나머지 확인)",
+      "mode": "semi",
+      "roles": [
+        "A",
+        "B"
       ],
-      "teardown": [ { "use": "강제 정리", "dev": "B" } ]
+      "variants": [
+        "user"
+      ],
+      "pre": [
+        {
+          "use": "메인 화면",
+          "dev": "A"
+        },
+        {
+          "use": "메인 화면",
+          "dev": "B"
+        }
+      ],
+      "steps": [
+        {
+          "use": "송신 시작",
+          "dev": "B"
+        },
+        {
+          "use": "수신 중",
+          "dev": "A"
+        },
+        {
+          "dev": "B",
+          "do": "sleep",
+          "ms": 2000
+        },
+        {
+          "use": "송신 종료",
+          "dev": "B"
+        },
+        {
+          "use": "대기 상태",
+          "dev": "A"
+        },
+        {
+          "do": "ask",
+          "message": "메인 화면 수신은 자동으로 확인했습니다 (A 에 B 의 수신 표시).\n지도 / 1:1대화 / 백그라운드(홈 화면) 상태에서도 B 의 송신이 A 에 들리는지 확인해 주세요."
+        }
+      ],
+      "teardown": [
+        {
+          "use": "강제 정리",
+          "dev": "B"
+        }
+      ]
     },
     {
-      "id": "ZRT_CAA_003", "title": "송신 시간 연장", "mode": "auto", "roles": ["A", "B"], "variants": ["user"],
-      "pre": [ { "use": "메인 화면", "dev": "A" }, { "use": "메인 화면", "dev": "B" } ],
-      "steps": [
-        { "use": "송신 시작", "dev": "A" },
-        { "dev": "A", "expect": "visible", "sel": { "textContains": "남은시간", "class": "ImageView" }, "timeout": 45000 },
-        { "dev": "A", "do": "tap", "sel": { "textContains": "남은시간", "class": "ImageView" } },
-        { "dev": "A", "expect": "visible", "sel": { "textMatches": "^(4[5-9]|5\\d|60)\\s남은시간$" }, "timeout": 3000 },
-        { "use": "수신 중", "dev": "B" },
-        { "use": "송신 종료", "dev": "A" }
+      "id": "ZRT_CAA_003",
+      "title": "송신 시간 연장",
+      "mode": "auto",
+      "roles": [
+        "A",
+        "B"
       ],
-      "teardown": [ { "use": "강제 정리", "dev": "A" } ]
+      "variants": [
+        "user"
+      ],
+      "pre": [
+        {
+          "use": "메인 화면",
+          "dev": "A"
+        },
+        {
+          "use": "메인 화면",
+          "dev": "B"
+        }
+      ],
+      "steps": [
+        {
+          "use": "송신 시작",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "textContains": "남은시간",
+            "class": "ImageView"
+          },
+          "timeout": 45000
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "textContains": "남은시간",
+            "class": "ImageView"
+          }
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "textMatches": "^(4[5-9]|5\\d|60)\\s남은시간$"
+          },
+          "timeout": 3000
+        },
+        {
+          "use": "수신 중",
+          "dev": "B"
+        },
+        {
+          "use": "송신 종료",
+          "dev": "A"
+        }
+      ],
+      "teardown": [
+        {
+          "use": "강제 정리",
+          "dev": "A"
+        }
+      ]
     },
     {
-      "id": "ZRT_CAA_004", "title": "가로채기", "mode": "auto", "roles": ["A", "B"], "variants": ["user"],
-      "pre": [ { "use": "메인 화면", "dev": "A" }, { "use": "메인 화면", "dev": "B" } ],
-      "steps": [
-        { "use": "송신 시작", "dev": "B" },
-        { "use": "수신 중", "dev": "A" },
-        { "dev": "A", "do": "longPress", "sel": { "text": "가로채기" }, "ms": 1500 },
-        { "dev": "A", "expect": "visible", "sel": { "textContains": "무전을 가로챌까요" }, "timeout": 3000 },
-        { "dev": "A", "do": "tap", "sel": { "text": "가로채기", "class": "Button" } },
-        { "dev": "A", "expect": "visible", "sel": { "textMatches": "^\\d+\\s남은시간$" }, "timeout": 5000 },
-        { "use": "수신 중", "dev": "B" },
-        { "use": "송신 종료", "dev": "A" },
-        { "use": "대기 상태", "dev": "B" }
+      "id": "ZRT_CAA_004",
+      "title": "가로채기",
+      "mode": "auto",
+      "roles": [
+        "A",
+        "B"
       ],
-      "teardown": [ { "use": "강제 정리", "dev": "A" }, { "use": "강제 정리", "dev": "B" } ]
+      "variants": [
+        "user"
+      ],
+      "pre": [
+        {
+          "use": "메인 화면",
+          "dev": "A"
+        },
+        {
+          "use": "메인 화면",
+          "dev": "B"
+        }
+      ],
+      "steps": [
+        {
+          "use": "송신 시작",
+          "dev": "B"
+        },
+        {
+          "use": "수신 중",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "longPress",
+          "sel": {
+            "text": "가로채기"
+          },
+          "ms": 1500
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "textContains": "무전을 가로챌까요"
+          },
+          "timeout": 3000
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "text": "가로채기",
+            "class": "Button"
+          }
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "textMatches": "^\\d+\\s남은시간$"
+          },
+          "timeout": 5000
+        },
+        {
+          "use": "수신 중",
+          "dev": "B"
+        },
+        {
+          "use": "송신 종료",
+          "dev": "A"
+        },
+        {
+          "use": "대기 상태",
+          "dev": "B"
+        }
+      ],
+      "teardown": [
+        {
+          "use": "강제 정리",
+          "dev": "A"
+        },
+        {
+          "use": "강제 정리",
+          "dev": "B"
+        }
+      ]
     },
     {
-      "id": "ZRT_CAA_005", "title": "음소거 (화면 자동 · 소리 확인)", "mode": "semi", "roles": ["A", "B"], "variants": ["user"],
-      "pre": [ { "use": "메인 화면", "dev": "A" }, { "use": "메인 화면", "dev": "B" } ],
-      "steps": [
-        { "dev": "A", "do": "tap", "sel": { "text": "음소거" } },
-        { "use": "송신 시작", "dev": "B" },
-        { "use": "수신 중", "dev": "A" },
-        { "dev": "B", "do": "sleep", "ms": 5000 },
-        { "use": "송신 종료", "dev": "B" },
-        { "do": "ask", "message": "A 를 음소거한 뒤 방금 5초 동안 B 가 송신했습니다.\nA 에서 소리가 들리지 않았으면 Pass 입니다. (음소거 아이콘에 빗금이 그어져 있어야 합니다)" }
+      "id": "ZRT_CAA_005",
+      "title": "음소거 (화면 자동 · 소리 확인)",
+      "mode": "semi",
+      "roles": [
+        "A",
+        "B"
       ],
-      "teardown": [ { "dev": "A", "do": "tap", "sel": { "text": "음소거" } }, { "use": "강제 정리", "dev": "B" } ]
+      "variants": [
+        "user"
+      ],
+      "pre": [
+        {
+          "use": "메인 화면",
+          "dev": "A"
+        },
+        {
+          "use": "메인 화면",
+          "dev": "B"
+        }
+      ],
+      "steps": [
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "text": "음소거"
+          }
+        },
+        {
+          "use": "송신 시작",
+          "dev": "B"
+        },
+        {
+          "use": "수신 중",
+          "dev": "A"
+        },
+        {
+          "dev": "B",
+          "do": "sleep",
+          "ms": 5000
+        },
+        {
+          "use": "송신 종료",
+          "dev": "B"
+        },
+        {
+          "do": "ask",
+          "message": "A 를 음소거한 뒤 방금 5초 동안 B 가 송신했습니다.\nA 에서 소리가 들리지 않았으면 Pass 입니다. (음소거 아이콘에 빗금이 그어져 있어야 합니다)"
+        }
+      ],
+      "teardown": [
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "text": "음소거"
+          }
+        },
+        {
+          "use": "강제 정리",
+          "dev": "B"
+        }
+      ]
     },
     {
-      "id": "ZRT_CAA_008", "title": "수신 표시", "mode": "auto", "roles": ["A", "B"], "variants": ["user"],
-      "pre": [ { "use": "메인 화면", "dev": "A" }, { "use": "메인 화면", "dev": "B" } ],
-      "steps": [
-        { "use": "송신 시작", "dev": "B" },
-        { "use": "수신 중", "dev": "A" },
-        { "use": "송신 종료", "dev": "B" },
-        { "use": "대기 상태", "dev": "A" }
+      "id": "ZRT_CAA_008",
+      "title": "수신 표시",
+      "mode": "auto",
+      "roles": [
+        "A",
+        "B"
       ],
-      "teardown": [ { "use": "강제 정리", "dev": "B" } ]
+      "variants": [
+        "user"
+      ],
+      "pre": [
+        {
+          "use": "메인 화면",
+          "dev": "A"
+        },
+        {
+          "use": "메인 화면",
+          "dev": "B"
+        }
+      ],
+      "steps": [
+        {
+          "use": "송신 시작",
+          "dev": "B"
+        },
+        {
+          "use": "수신 중",
+          "dev": "A"
+        },
+        {
+          "use": "송신 종료",
+          "dev": "B"
+        },
+        {
+          "use": "대기 상태",
+          "dev": "A"
+        }
+      ],
+      "teardown": [
+        {
+          "use": "강제 정리",
+          "dev": "B"
+        }
+      ]
     }
   ]
 }
