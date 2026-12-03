@@ -815,6 +815,7 @@ input[type="range"]::-webkit-slider-thumb:hover {
 .qa-st-fail { color:#fff; background:var(--red); }
 .qa-st-blocked { color:var(--amber); border-color:var(--amber); }
 .qa-st-skipped, .qa-st-todo { color:var(--muted); border-color:var(--border2); }
+.qa-st-running { color:var(--accent); border-color:var(--accent); }
 .qa-ch-fixed { color:var(--accent2); background:rgba(62,207,142,.12); }
 .qa-ch-regression { color:#fff; background:var(--red); }
 .qa-ch-still { color:var(--amber); background:rgba(245,166,35,.12); }

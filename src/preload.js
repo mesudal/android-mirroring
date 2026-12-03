@@ -24,7 +24,7 @@ contextBridge.exposeInMainWorld('db', {
   qaChecklist: (appId) => ipcRenderer.invoke('qa:checklist', appId),
   qaChecklistImport: (opts) => ipcRenderer.invoke('qa:checklist-import', opts),
   qaScenarios: (appId) => ipcRenderer.invoke('qa:scenarios', appId),
-  qaScenarioFolder: (appId) => ipcRenderer.invoke('qa:scenario-folder', appId),
+  qaScenarioFolder: (appId, builtin) => ipcRenderer.invoke('qa:scenario-folder', appId, !!builtin),
   qaRunPreview: (opts) => ipcRenderer.invoke('qa:run-preview', opts),
   qaRun: (opts) => ipcRenderer.invoke('qa:run', opts),
   qaStop: () => ipcRenderer.invoke('qa:stop'),

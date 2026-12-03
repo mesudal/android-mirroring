@@ -403,7 +403,7 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
       res.status = status
       res.reason = reason
       res.durationMs = Date.now() - started
-      progress({ type: 'item-end', itemId: item.id, phase, status, reason })
+      progress({ type: 'item-end', itemId: item.id, phase, status, reason, evidence: [...res.evidence] })   // evidence: 실행 중 결과 화면용
       return res
     }
     progress({ type: 'item-start', itemId: item.id, phase, title: item.title })
