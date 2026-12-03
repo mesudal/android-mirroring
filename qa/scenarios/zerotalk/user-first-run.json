@@ -1,5 +1,5 @@
 {
-  "_설명": "단체용 사용자 최초 실행·로그인 화면 시나리오. 앱 데이터를 지우므로 각 항목 teardown 에서 동의·권한을 다시 통과하고 역할 A 의 테스트 계정(회사ID·아이디·비밀번호)으로 아이디 로그인해 메인 화면으로 되돌린다 — 역할 A 에 계정을 배정해 두지 않으면 뒤 항목이 로그인 화면에서 Blocked 된다. 화면 문구는 2026-12-02 SM-G991N(Android 15)·SM-G986N · v1.0.13(60) 실측. ZRT_AAA_011~013 은 기준표에 아직 없는 항목(추가 제안) — 시트에 넣어야 실행된다.",
+  "_설명": "단체용 사용자 최초 실행·로그인 화면 시나리오. 앱 데이터를 지우므로 각 항목 teardown 에서 동의·권한을 다시 통과하고 역할 A 의 테스트 계정(회사ID·아이디·비밀번호)으로 아이디 로그인해 메인 화면으로 되돌린다 — 역할 A 에 계정을 배정해 두지 않으면 뒤 항목이 로그인 화면에서 Blocked 된다. 화면 문구는 2026-12-02 SM-G991N(Android 15)·SM-G986N · v1.0.13(60) 실측. 최초 실행 절차는 \"다른 앱 위에 표시\" 를 adb 로 미리 허용해 설정 화면이 뜨지 않게 한다(그 화면을 시험하는 AAA_006 만 기본값으로). ZRT_AAA_011~013 은 기준표에 아직 없는 항목(추가 제안) — 시트에 넣어야 실행된다.",
   "procedures": {
     "단체용 최초 실행": [
       {
@@ -13,7 +13,7 @@
       {
         "dev": "$dev",
         "do": "adb",
-        "cmd": "appops set net.zerotalk.user SYSTEM_ALERT_WINDOW default",
+        "cmd": "appops set net.zerotalk.user SYSTEM_ALERT_WINDOW allow",
         "optional": true
       },
       {
@@ -190,21 +190,6 @@
         "optional": true
       }
     ],
-    "단체용 다른 앱 위에 표시 허용": [
-      {
-        "dev": "$dev",
-        "do": "tap",
-        "sel": {
-          "textMatches": "^제로톡 단체용,"
-        },
-        "timeout": 8000,
-        "optional": true
-      },
-      {
-        "dev": "$dev",
-        "do": "launch"
-      }
-    ],
     "단체용 로그인 화면까지": [
       {
         "use": "단체용 최초 실행",
@@ -216,10 +201,6 @@
       },
       {
         "use": "단체용 시스템 권한 허용",
-        "dev": "$dev"
-      },
-      {
-        "use": "단체용 다른 앱 위에 표시 허용",
         "dev": "$dev"
       },
       {
@@ -558,8 +539,58 @@
           "timeout": 5000
         },
         {
-          "use": "단체용 시스템 권한 거부",
-          "dev": "A"
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "text": "허용 안함"
+          },
+          "timeout": 5000,
+          "optional": true
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "text": "허용 안함"
+          },
+          "timeout": 5000,
+          "optional": true
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "text": "허용 안함"
+          },
+          "timeout": 5000,
+          "optional": true
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "text": "허용 안함"
+          },
+          "timeout": 5000,
+          "optional": true
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "text": "허용 안함"
+          },
+          "timeout": 5000,
+          "optional": true
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "text": "허용 안함"
+          },
+          "timeout": 5000,
+          "optional": true
         },
         {
           "dev": "A",
@@ -591,6 +622,11 @@
         {
           "use": "단체용 최초 실행",
           "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "adb",
+          "cmd": "appops set net.zerotalk.user SYSTEM_ALERT_WINDOW default"
         },
         {
           "use": "단체용 약관 동의",
@@ -668,10 +704,6 @@
         {
           "use": "단체용 시스템 권한 허용",
           "dev": "A"
-        },
-        {
-          "use": "단체용 다른 앱 위에 표시 허용",
-          "dev": "A"
         }
       ],
       "steps": [
@@ -708,10 +740,6 @@
         },
         {
           "use": "단체용 시스템 권한 허용",
-          "dev": "A"
-        },
-        {
-          "use": "단체용 다른 앱 위에 표시 허용",
           "dev": "A"
         },
         {
@@ -1021,10 +1049,6 @@
       "steps": [
         {
           "use": "단체용 시스템 권한 허용",
-          "dev": "A"
-        },
-        {
-          "use": "단체용 다른 앱 위에 표시 허용",
           "dev": "A"
         },
         {
