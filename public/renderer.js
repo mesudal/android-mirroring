@@ -1241,10 +1241,10 @@ async function startQaRun() {
 
 async function stopQaRun() {
   if (!qaAuto.running) return
-  if (!confirm('QA 실행을 중단할까요? 지금 단계가 끝나고 정리(teardown) 후 멈춥니다. 남은 항목은 To do 로 남습니다.')) return
+  if (!confirm('QA 실행을 중단할까요? 기다리던 단계는 바로 끊고, 정리(teardown)는 기다림을 짧게 줄여 마친 뒤 멈춥니다. 남은 항목은 To do 로 남습니다.')) return
   const r = await window.db.qaStop()
   if (!r.ok) showToast(r.message, true)
-  else setQaProgress('중단하는 중 — 정리 단계를 마치고 멈춥니다')
+  else setQaProgress('중단하는 중 — 정리 단계를 짧게 마치고 멈춥니다')
 }
 
 function onQaProgress(e) {

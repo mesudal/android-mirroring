@@ -142,8 +142,12 @@ function createDriver(opts) {
     return { ok: true, node, nodes: d.nodes, xml: d.xml }
   }
 
+  // 기다리는 함수들은 cancel() 이 true 면 바로 { canceled: true } 로 끝난다 — 실행기가 넘겨 준다.
+  // 없으면 QA [중단] 이 20초짜리 대기가 끝날 때까지 먹히지 않는다.
+  const CANCELED = () => ({ ok: false, canceled: true, message: '중단됨' })
+
   // 나타날 때까지 덤프를 반복한다. 덤프 한 번이 1~2초라 interval 은 덤프 사이 쉬는 시간이다.
-  async function waitFor(sel, { timeout = 10000, interval = 500 } = {}) {
+  async function waitFor(sel, { timeout = 10000, interval = 500, cancel } = {}) {
     const bad = qx.selectorError(sel)
     if (bad) return { ok: false, message: bad }
     const until = Date.now() + timeout
@@ -151,6 +155,7 @@ function createDriver(opts) {
     for (;;) {
       last = await find(sel)
       if (last.ok) return last
+      if (cancel?.()) return CANCELED()
       if (Date.now() + interval >= until) break
       await sleep(interval)
     }
@@ -158,7 +163,7 @@ function createDriver(opts) {
   }
 
   // 지정 시간 동안 한 번도 보이지 않으면 통과. 덤프 자체가 실패하면 판정 불가로 실패 처리한다.
-  async function waitGone(sel, { timeout = 3000, interval = 500 } = {}) {
+  async function waitGone(sel, { timeout = 3000, interval = 500, cancel } = {}) {
     const bad = qx.selectorError(sel)
     if (bad) return { ok: false, message: bad }
     const until = Date.now() + timeout
@@ -168,6 +173,7 @@ function createDriver(opts) {
       if (qx.find(d.nodes, sel)) {
         return { ok: false, message: `보이면 안 되는 요소가 있음: ${qx.describeSelector(sel)}`, nodes: d.nodes, xml: d.xml }
       }
+      if (cancel?.()) return CANCELED()
       if (Date.now() + interval >= until) return { ok: true, message: '' }
       await sleep(interval)
     }
@@ -175,7 +181,7 @@ function createDriver(opts) {
 
   // 사라질 때까지 기다린다 (waitGone 은 "그동안 한 번도 안 보임" 이라 조작 직후의 사라짐 확인에는 못 쓴다).
   // 덤프가 계속 실패하면 판정 불가로 실패 처리한다.
-  async function waitDisappear(sel, { timeout = 10000, interval = 500 } = {}) {
+  async function waitDisappear(sel, { timeout = 10000, interval = 500, cancel } = {}) {
     const bad = qx.selectorError(sel)
     if (bad) return { ok: false, message: bad }
     const until = Date.now() + timeout
@@ -184,6 +190,7 @@ function createDriver(opts) {
       const d = await dump({ windows: !!sel.anyWindow })
       if (d.ok && !qx.find(d.nodes, sel)) return { ok: true, message: '' }
       last = d
+      if (cancel?.()) return CANCELED()
       if (Date.now() + interval >= until) break
       await sleep(interval)
     }
