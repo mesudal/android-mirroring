@@ -519,7 +519,124 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
   return { run, stop() { stopped = true }, get stopped() { return stopped } }
 }
 
-module.exports = { createRunner, detectCrash, describeStep }
+// ── 기기별 동시 진행 (레인) ─────────────────────────────────────
+// 기기 1대짜리 항목(시나리오 역할이 A 뿐)은 같은 앱 타입인 역할 기기(A·B·C) 모두에서 동시에 돌린다 —
+// 한 기기에서만 나는 문제를 놓치지 않으려고. 각 기기는 자기 레인에서 "역할 A" 로 돈다.
+// 그다음 기기 2대 이상 항목·시나리오 없는 항목(사람 판정)·업데이트 테스트는 기존 실행기로 한 번씩 돈다.
+// 결과는 항목 하나로 합친다: 상태는 레인 중 가장 나쁜 것, 사유·증거는 어느 기기(역할)인지 붙여서.
+const LANE_SEVERITY = { Fail: 5, Blocked: 4, 'To do': 3, Pass: 2, Skipped: 1 }
+
+function isSingleDevice(sc) {
+  if (!sc || sc.mode === 'manual' || sc.update) return false
+  const r = sc.roles || ['A']
+  return r.length === 1 && r[0] === 'A'
+}
+
+function mergeLaneResults(id, perLane) {
+  const entries = Object.entries(perLane).filter(([, r]) => r)
+  if (!entries.length) return { id, title: '', phase: '', status: 'To do', reason: '실행되지 않음', mode: '', durationMs: 0, steps: [], evidence: [], notes: [] }
+  const worst = entries.reduce((a, b) => ((LANE_SEVERITY[b[1].status] || 0) > (LANE_SEVERITY[a[1].status] || 0) ? b : a))
+  const [, w] = worst
+  const bad = entries.filter(([, r]) => r.status !== 'Pass' && r.status !== 'Skipped')
+  const reason = bad.length
+    ? bad.map(([lane, r]) => `[역할 ${lane} 기기] ${r.status}${r.reason ? ` — ${r.reason}` : ''}`).join(' / ')
+    : w.reason
+  return {
+    ...w,
+    id,
+    status: w.status,
+    reason,
+    durationMs: Math.max(...entries.map(([, r]) => r.durationMs || 0)),
+    steps: entries.flatMap(([lane, r]) => (r.steps || []).map(s => ({ ...s, label: `[역할 ${lane} 기기] ${s.label}` }))),
+    evidence: entries.flatMap(([, r]) => r.evidence || []),
+    notes: entries.flatMap(([lane, r]) => (r.notes || []).map(n => `[역할 ${lane} 기기] ${n}`)),
+    lanes: Object.fromEntries(entries.map(([lane, r]) => [lane, { status: r.status, reason: r.reason || '', durationMs: r.durationMs || 0 }])),
+  }
+}
+
+function createLaneRunner({ roles, scenarios, procedures = {}, hooks = {}, options = {} }) {
+  const dut = roles.A
+  const laneRoles = Object.keys(roles).filter(k => roles[k] && (k === 'A' || roles[k].variantId === dut?.variantId)).sort()
+  const plain = () => createRunner({ roles, scenarios, procedures, hooks, options })
+  const active = []
+  let stopped = false
+
+  // 사람 확인 창은 한 번에 하나만 — 레인들이 동시에 물으면 차례로 띄운다
+  let askChain = Promise.resolve()
+  const serialAsk = req => {
+    const p = askChain.then(() => hooks.ask(req))
+    askChain = p.catch(() => {})
+    return p
+  }
+
+  // 레인 L 의 실행기: 기기 L 을 역할 A 로 쓰고, 알림·증거·logcat 은 원래 역할 이름(L)으로 되돌린다
+  function laneRunner(L) {
+    const back = d => (d === 'A' ? L : d)
+    const h = {
+      ...hooks,
+      progress: e => {
+        if (!hooks.progress || e.type === 'phase') return
+        const out = { ...e, lane: L }
+        if (e.dev !== undefined) out.dev = back(e.dev)
+        if (e.roles) out.roles = e.roles.map(back)
+        hooks.progress(out)
+      },
+      ask: hooks.ask && (req => serialAsk({ ...req, dev: back(req.dev || 'A'), lane: L, message: `[역할 ${L} 기기] ${req.message || ''}` })),
+      evidence: hooks.evidence && ((id, dev, file, data) => hooks.evidence(id, back(dev), file.replace(/^A-/, `${L}-`), data)),
+      logcat: hooks.logcat && { mark: d => hooks.logcat.mark(back(d)), slice: (d, m) => hooks.logcat.slice(back(d), m) },
+    }
+    return createRunner({ roles: { A: roles[L] }, scenarios, procedures, hooks: h, options })
+  }
+
+  async function run({ items, update = false }) {
+    if (update || laneRoles.length < 2) {
+      const r = plain(); active.push(r)
+      return r.run({ items, update })
+    }
+    const single = items.filter(it => isSingleDevice(scenarios.get(it.id)))
+    const singleIds = new Set(single.map(it => it.id))
+    const rest = items.filter(it => !singleIds.has(it.id))
+    hooks.progress?.({ type: 'phase', phase: 'lanes', lanes: laneRoles, total: single.length * laneRoles.length + rest.length, single: single.length, rest: rest.length })
+
+    const perLane = {}
+    let anyStopped = false
+    if (single.length) {
+      const outs = await Promise.all(laneRoles.map(async L => {
+        const r = laneRunner(L); active.push(r)
+        if (stopped) r.stop()
+        const o = await r.run({ items: single })
+        return [L, o]
+      }))
+      for (const [L, o] of outs) {
+        if (o.stopped) anyStopped = true
+        for (const res of o.items) (perLane[res.id] ||= {})[L] = res
+      }
+    }
+    let restOut = { items: [], stopped: false }
+    if (rest.length) {
+      if (stopped || anyStopped) {
+        restOut.items = rest.map(it => ({ id: it.id, title: it.title || '', phase: '', status: 'To do', reason: '중단됨', mode: '', durationMs: 0, steps: [], evidence: [], notes: [] }))
+        restOut.stopped = true
+      } else {
+        hooks.progress?.({ type: 'phase', phase: 'shared' })
+        const r = plain(); active.push(r)
+        restOut = await r.run({ items: rest })
+      }
+    }
+    const restById = new Map(restOut.items.map(r => [r.id, r]))
+    const merged = items.map(it => (singleIds.has(it.id) ? mergeLaneResults(it.id, perLane[it.id] || {}) : restById.get(it.id))).filter(Boolean)
+    return { items: merged, stopped: stopped || anyStopped || restOut.stopped }
+  }
+
+  return {
+    run,
+    stop() { stopped = true; for (const r of active) r.stop() },
+    get stopped() { return stopped },
+    lanes: laneRoles,
+  }
+}
+
+module.exports = { createRunner, createLaneRunner, isSingleDevice, mergeLaneResults, detectCrash, describeStep }
 
 // ── 자가진단 (가짜 기기) ────────────────────────────────────────
 if (require.main === module) {
@@ -785,6 +902,69 @@ if (require.main === module) {
     const after = r10.items.find(i => i.id === 'U_NORMAL')
     assert.strictEqual(after.status, 'Blocked')
     assert.ok(after.reason.includes('INSTALL_FAILED_UPDATE_INCOMPATIBLE'))
+
+    // 기기별 동시 진행(레인): 1대 항목은 같은 타입 기기 모두에서, 2대 항목은 한 번만
+    {
+      const laneSc = new Map(Object.entries({
+        L_ONE: { id: 'L_ONE', roles: ['A'], pre: [], steps: [{ dev: 'A', expect: 'visible', sel: { text: '채널 test1' } }], teardown: [] },
+        L_DUO: { id: 'L_DUO', roles: ['A', 'B'], pre: [], steps: [{ dev: 'A', expect: 'visible', sel: { text: 'PTT' } }, { dev: 'B', expect: 'visible', sel: { text: '로그인' } }], teardown: [] },
+        L_ASK: { id: 'L_ASK', mode: 'semi', roles: ['A'], pre: [], steps: [{ do: 'ask', message: '들리나요?' }], teardown: [] },
+      }))
+      const LA = fakeDevice('A', { screens, start: 'main' })
+      const LB = fakeDevice('B', { screens, start: 'login' })   // B 에는 '채널 test1' 이 없다 → B 에서만 실패
+      const LC = fakeDevice('C', { screens, start: 'main' })    // 다른 앱 타입 → 레인에서 빠진다
+      const laneEv = []
+      const laneAsks = []
+      const laneProg = []
+      let asking = 0
+      const lr = createLaneRunner({
+        roles: {
+          A: { driver: LA, pkg: 'net.app', variantId: 'free' },
+          B: { driver: LB, pkg: 'net.app', variantId: 'free' },
+          C: { driver: LC, pkg: 'net.admin', variantId: 'admin' },
+        },
+        scenarios: laneSc,
+        options: { settleMs: 0, pollMs: 10 },
+        hooks: {
+          evidence: async (id, dev, file) => { laneEv.push(`${id}/${dev}/${file}`); return file },
+          ask: async req => {
+            asking++
+            assert.strictEqual(asking, 1, '사람 확인 창이 동시에 둘 뜨면 안 된다')
+            laneAsks.push(req)
+            await sleep(5)
+            asking--
+            return { result: 'Pass' }
+          },
+          progress: e => laneProg.push(e),
+        },
+      })
+      assert.deepStrictEqual(lr.lanes, ['A', 'B'], '다른 앱 타입(C)은 레인에서 뺀다')
+      const lo = await lr.run({ items: [{ id: 'L_ONE' }, { id: 'L_DUO' }, { id: 'L_ASK' }] })
+      assert.deepStrictEqual(lo.items.map(i => i.id), ['L_ONE', 'L_DUO', 'L_ASK'], '결과는 원래 항목 순서')
+      const one = lo.items[0]
+      assert.strictEqual(one.status, 'Fail', '한 기기라도 실패하면 Fail')
+      assert.deepStrictEqual(Object.fromEntries(Object.entries(one.lanes).map(([k, v]) => [k, v.status])), { A: 'Pass', B: 'Fail' })
+      assert.ok(one.reason.startsWith('[역할 B 기기] Fail'), one.reason)
+      assert.ok(laneEv.includes('L_ONE/B/B-screen.png'), `증거는 원래 역할 이름으로: ${laneEv.join(', ')}`)
+      assert.ok(!laneEv.some(e => e.startsWith('L_ONE/A/')), 'Pass 한 레인은 증거가 없다')
+      assert.strictEqual(lo.items[1].status, 'Pass', '2대 항목은 역할대로 한 번')
+      assert.ok(!lo.items[1].lanes, '2대 항목은 레인 결과가 없다')
+      assert.strictEqual(laneAsks.length, 2, '사람 판정 1대 항목은 기기마다 묻는다')
+      assert.deepStrictEqual(laneAsks.map(a => a.lane).sort(), ['A', 'B'])
+      assert.ok(laneAsks.every(a => a.message.startsWith(`[역할 ${a.lane} 기기]`)))
+      assert.ok(laneProg.some(e => e.type === 'step' && e.lane === 'B' && e.dev === 'B'), '레인 B 의 단계는 역할 B 로 알린다')
+      assert.deepStrictEqual(laneProg.find(e => e.type === 'phase' && e.phase === 'lanes'), { type: 'phase', phase: 'lanes', lanes: ['A', 'B'], total: 5, single: 2, rest: 1 })
+      // 기기 하나뿐이면 기존 실행기와 같다
+      const solo = await createLaneRunner({ roles: { A: { driver: fakeDevice('A', { screens, start: 'main' }), pkg: 'net.app', variantId: 'free' } }, scenarios: laneSc, options: { settleMs: 0, pollMs: 10 }, hooks: {} })
+        .run({ items: [{ id: 'L_ONE' }] })
+      assert.strictEqual(solo.items[0].status, 'Pass')
+      assert.ok(!solo.items[0].lanes)
+      // 중단: 레인 중에 멈추면 2대 항목은 To do
+      const lr2 = createLaneRunner({ roles: { A: { driver: fakeDevice('A', { screens, start: 'main' }), pkg: 'net.app', variantId: 'free' }, B: { driver: fakeDevice('B', { screens, start: 'main' }), pkg: 'net.app', variantId: 'free' } }, scenarios: laneSc, options: { settleMs: 0, pollMs: 10 }, hooks: { ask: async () => { lr2.stop(); return { result: 'Pass' } } } })
+      const ls = await lr2.run({ items: [{ id: 'L_ASK' }, { id: 'L_DUO' }] })
+      assert.strictEqual(ls.stopped, true)
+      assert.strictEqual(ls.items.find(i => i.id === 'L_DUO').status, 'To do')
+    }
 
     // 크래시 판별
     assert.strictEqual(detectCrash(['I foo', 'E AndroidRuntime: FATAL EXCEPTION: main', 'E AndroidRuntime: Process: other.app, PID: 2'], 'net.app'), '', '다른 앱 크래시는 무시')

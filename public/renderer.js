@@ -977,6 +977,8 @@ const qaAuto = {
   runs: [], run: null, ask: null,
   // 실행 중 화면 표시: 역할 → 기기 시리얼, 이 항목이 쓰는 역할, 지금 조작 중인 역할, 판정 개수
   roleSerial: {}, itemRoles: [], activeDev: '', counts: {},
+  // 기기별 동시 진행 중엔 레인마다 따로: 레인 → { item, roles, dev }
+  lanes: {},
 }
 const QA_STATUS_CLASS = { Pass: 'pass', Fail: 'fail', Blocked: 'blocked', Skipped: 'skipped', 'To do': 'todo' }
 const QA_CHANGE_LABEL = { fixed: '수정 확인', regression: '회귀', still: '미해결', new: '처음' }
@@ -1113,6 +1115,7 @@ function qaRunOptions() {
     keepSmoke: keep === 'smoke',
     manualForUnscripted: !!document.getElementById('qaManualUnscripted')?.checked,
     update: !!document.getElementById('qaRunUpdate')?.checked,
+    lanes: document.getElementById('qaRunLanes')?.checked !== false,
   }
 }
 
@@ -1165,7 +1168,7 @@ function setQaRunningUI(running) {
   if (prog) prog.hidden = !running
   const global = document.getElementById('qaGlobalBar')
   if (global) global.hidden = !running
-  if (!running) { qaAuto.roleSerial = {}; qaAuto.itemRoles = []; qaAuto.activeDev = '' }
+  if (!running) { qaAuto.roleSerial = {}; qaAuto.itemRoles = []; qaAuto.activeDev = ''; qaAuto.lanes = {} }
   renderQaRoleBadges()
 }
 
@@ -1185,8 +1188,9 @@ function renderQaRoleBadges() {
       const after = panel.querySelector('[data-role="slotModel"]')
       if (after) after.after(badge); else panel.querySelector('.device-panel-head')?.prepend(badge)
     }
-    const active = roles.includes(qaAuto.activeDev)
-    const used = roles.some(r => qaAuto.itemRoles.includes(r))
+    const laneStates = Object.values(qaAuto.lanes)
+    const active = roles.includes(qaAuto.activeDev) || laneStates.some(l => roles.includes(l.dev))
+    const used = roles.some(r => qaAuto.itemRoles.includes(r)) || laneStates.some(l => (l.roles || []).some(r => roles.includes(r)))
     badge.hidden = false
     badge.textContent = `QA 역할 ${roles.join('·')}${active ? ' · 조작 중' : used ? ' · 이 항목 사용' : ' · 대기'}`
     badge.classList.toggle('active', active)
@@ -1252,24 +1256,46 @@ function onQaProgress(e) {
       qaAuto.roleSerial = e.devices || {}
       qaAuto.itemRoles = []
       qaAuto.activeDev = ''
+      qaAuto.lanes = {}
       setQaRunningUI(true)
       setQaProgress(e.update ? '업데이트 테스트 시작' : '시작')
       break
     case 'phase': {
+      if (e.phase === 'lanes') {
+        // 기기별 동시 진행: 1대 항목 × 기기 수 + 2대 항목
+        qaAuto.total = e.total
+        qaAuto.lanes = Object.fromEntries((e.lanes || []).map(l => [l, { item: '', roles: [], dev: '' }]))
+        setQaProgress(`기기별 동시 진행 — 1대 항목 ${e.single}개 × 기기 ${(e.lanes || []).length}대, 그다음 2대 항목 ${e.rest}개`)
+        renderQaRoleBadges()
+        break
+      }
+      if (e.phase === 'shared') {
+        qaAuto.lanes = {}
+        renderQaRoleBadges()
+        setQaProgress('기기 2대 이상 항목 진행')
+        break
+      }
       const label = { 'install-base': '기존 버전 설치 중...', before: '업데이트 전 항목 실행', 'install-update': '업데이트 설치 중...', after: '업데이트 후 항목 실행' }[e.phase]
       if (label) setQaProgress(label)
       break
     }
     case 'item-start':
-      qaAuto.curItem = `${e.phase ? `[${QA_PHASE_LABEL[e.phase] || e.phase}] ` : ''}${e.itemId}${e.title ? ` ${e.title}` : ''}`
+      qaAuto.curItem = `${e.lane ? `[역할 ${e.lane} 기기] ` : ''}${e.phase ? `[${QA_PHASE_LABEL[e.phase] || e.phase}] ` : ''}${e.itemId}${e.title ? ` ${e.title}` : ''}`
+      if (e.lane && qaAuto.lanes[e.lane]) qaAuto.lanes[e.lane].item = qaAuto.curItem
       setQaProgress(`${qaAuto.done + 1}/${qaAuto.total} ${qaAuto.curItem}`)
       break
     case 'item-roles':
+      if (e.lane && qaAuto.lanes[e.lane]) { qaAuto.lanes[e.lane].roles = e.roles || []; qaAuto.lanes[e.lane].dev = ''; renderQaRoleBadges(); break }
       qaAuto.itemRoles = e.roles || []
       qaAuto.activeDev = ''
       renderQaRoleBadges()
       break
     case 'step':
+      if (e.lane && qaAuto.lanes[e.lane]) {
+        if (e.dev !== qaAuto.lanes[e.lane].dev) { qaAuto.lanes[e.lane].dev = e.dev || ''; renderQaRoleBadges() }
+        setQaProgress(`${qaAuto.done + 1}/${qaAuto.total} ${qaAuto.lanes[e.lane].item || e.itemId} — ${e.label}`)
+        break
+      }
       if (e.dev !== undefined && e.dev !== qaAuto.activeDev) { qaAuto.activeDev = e.dev; renderQaRoleBadges() }
       setQaProgress(`${qaAuto.done + 1}/${qaAuto.total} ${qaAuto.curItem} — ${e.label}`)
       break
@@ -1279,7 +1305,7 @@ function onQaProgress(e) {
     case 'item-end':
       qaAuto.done++
       qaAuto.counts[e.status] = (qaAuto.counts[e.status] || 0) + 1
-      setQaProgress(`${qaAuto.done}/${qaAuto.total} ${e.itemId} → ${e.status}${e.reason ? ` (${e.reason.slice(0, 60)})` : ''}`)
+      setQaProgress(`${qaAuto.done}/${qaAuto.total} ${e.lane ? `[역할 ${e.lane} 기기] ` : ''}${e.itemId} → ${e.status}${e.reason ? ` (${e.reason.slice(0, 60)})` : ''}`)
       break
     case 'log':
       setQaProgress(e.message)
@@ -1427,6 +1453,8 @@ function renderQaResults() {
     st.append(qaEl2('span', `qa-badge qa-st-${QA_STATUS_CLASS[it.status] || 'todo'}`, it.status))
     if (it.mode && it.mode !== 'auto') st.append(qaEl2('span', 'qa-mode', it.mode === 'manual' ? '사람' : '반자동'))
     if (QA_WHY_LABEL[it.why]) st.append(qaEl2('span', 'qa-mode', QA_WHY_LABEL[it.why]))
+    // 기기별 동시 진행 결과: 역할마다 상태 (예: A Pass · B Fail)
+    if (it.lanes) st.append(qaEl2('div', 'qa-prev', Object.entries(it.lanes).map(([lane, l]) => `${lane} ${l.status}`).join(' · ')))
     tr.append(st)
     const ch = qaEl2('td')
     if (QA_CHANGE_LABEL[it.change]) ch.append(qaEl2('span', `qa-badge qa-ch-${it.change}`, QA_CHANGE_LABEL[it.change]))

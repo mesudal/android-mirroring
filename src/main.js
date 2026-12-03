@@ -1708,7 +1708,9 @@ ipcMain.handle('qa:run', async (_, opts = {}) => {
     const pendingAsk = new Map()
     let askSeq = 0
 
-    const runner = qaRunner.createRunner({
+    // 기본은 기기별 동시 진행: 1대 항목을 같은 앱 타입 기기 모두에서 동시에 돌리고 2대 항목은 그다음에 한 번 (qa-runner createLaneRunner)
+    const makeRunner = opts.lanes === false ? qaRunner.createRunner : qaRunner.createLaneRunner
+    const runner = makeRunner({
       roles,
       scenarios: sel.scenarios,
       procedures: loadQaScenarios(app0.id).procedures,
