@@ -49,6 +49,8 @@ function describeStep(step) {
   if (!step) return '?'
   if (step.parallel) return `동시 실행 ${step.parallel.length}갈래`
   if (step.if) return `[${step.dev || '?'}] 보이면(${qx.describeSelector(step.if)}) → ${(step.then || []).length}단계`
+  if (step.unless) return `[${step.dev || '?'}] 안 보이면(${qx.describeSelector(step.unless)}) → ${(step.then || []).length}단계`
+  if (step.ifNoVar) return `$var.${step.ifNoVar} 없으면 → ${(step.then || []).length}단계`
   const name = step.do || step.expect
   const parts = [step.dev ? `[${step.dev}]` : '', step.expect ? `확인:${name}` : name]
   if (step.sel) parts.push(qx.describeSelector(step.sel))
@@ -87,6 +89,7 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
   const progress = e => { try { hooks.progress?.(e) } catch { } }
   let stopped = false
   let inTeardown = false   // teardown 중에는 멈춤 요청이 와도 끝까지 돌린다 (되돌리기를 반만 하면 기기가 이상한 상태로 남는다)
+  const runVars = {}       // $var.<이름> — save 로 저장, 실행 전체에서 이어진다
   const snapshots = {}     // 이름 → { dev, labels } — 업데이트 전 단계에서 저장해 후 단계에서 비교
 
   const checkStop = () => { if (stopped && !inTeardown) throw new StopRun('중단됨') }
@@ -148,13 +151,24 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
       const bad = results.find(r => !r.ok)
       return bad || { ok: true, message: '동시 실행 완료' }
     }
-    if (step.if) {
-      // 조건부: 셀렉터가 보일 때만 then 을 돈다. 안 보이면 통과(건너뜀)
-      const cond = bindStep({ dev: step.dev, do: 'tap', sel: step.if }, { dev: step.dev, accounts: ctx.accounts, pkgs: ctx.pkgs, vars: ctx.vars })
-      const f = await roleOf(step.dev).driver.waitFor(cond.sel, { timeout: step.timeout ?? 3000 })
-      if (!f.ok) return { ok: true, message: `조건 안 맞음 — 건너뜀 (${qx.describeSelector(cond.sel)})` }
+    if (step.if || step.unless || step.ifNoVar) {
+      // 조건부: if = 셀렉터가 보이면(timeout 동안 기다림) / unless = 지금 안 보이면(덤프 한 번) /
+      // ifNoVar = $var.<이름> 이 아직 없으면 then 을 돈다. 조건이 안 맞으면 통과(건너뜀)
+      let hit
+      let what
+      if (step.ifNoVar) {
+        hit = ctx.vars[step.ifNoVar] === undefined
+        what = `$var.${step.ifNoVar} ${hit ? '없음' : '있음'}`
+      } else {
+        const cond = bindStep({ dev: step.dev, do: 'tap', sel: step.if || step.unless }, { dev: step.dev, accounts: ctx.accounts, pkgs: ctx.pkgs, vars: ctx.vars })
+        const d = roleOf(step.dev).driver
+        const seen = step.if ? (await d.waitFor(cond.sel, { timeout: step.timeout ?? 3000 })).ok : (await d.find(cond.sel)).ok
+        hit = step.if ? seen : !seen
+        what = `${seen ? '보임' : '안 보임'}: ${qx.describeSelector(cond.sel)}`
+      }
+      if (!hit) return { ok: true, message: `조건 안 맞음 — 건너뜀 (${what})` }
       const r = await runSeq(step.then, ctx)
-      return r.ok ? { ok: true, message: `조건 맞음 — ${step.then.length}단계 실행` } : { ok: false, message: r.message }
+      return r.ok ? { ok: true, message: `조건 맞음 (${what}) — ${step.then.length}단계 실행` } : { ok: false, message: r.message }
     }
 
     const s = bindStep(step, { dev: step.dev, accounts: ctx.accounts, pkgs: ctx.pkgs, vars: ctx.vars })
@@ -413,7 +427,8 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
     const usedRoles = sc.roles || ['A']
     progress({ type: 'item-roles', itemId: item.id, roles: usedRoles })
     const ctx = {
-      item, log: res.steps, vars: {}, netOff: {}, answerNote: '', skipped: '',
+      // vars 는 실행 전체가 함께 쓴다 — 상대 닉네임처럼 한 번 읽은 값을 다음 항목에서 다시 읽지 않게 (ifNoVar)
+      item, log: res.steps, vars: runVars, netOff: {}, answerNote: '', skipped: '',
       accounts: Object.fromEntries(Object.entries(roles).map(([k, v]) => [k, v.account])),
       pkgs: Object.fromEntries(Object.entries(roles).map(([k, v]) => [k, v.pkg])),
     }
@@ -683,6 +698,7 @@ if (require.main === module) {
       st,
       async dump() { return { ok: true, xml: `<hierarchy>${st.screen}</hierarchy>`, nodes: nodes() } },
       async waitFor(sel) { const n = find(sel); return n ? { ok: true, node: n } : { ok: false, message: `요소 없음: ${qx.describeSelector(sel)}` } },
+      async find(sel) { const n = find(sel); return n ? { ok: true, node: n } : { ok: false, message: `요소 없음: ${qx.describeSelector(sel)}` } },
       async waitGone(sel) { return find(sel) ? { ok: false, message: '보이면 안 되는 요소' } : { ok: true } },
       async waitDisappear(sel) { return find(sel) ? { ok: false, message: '사라지지 않음' } : { ok: true } },
       async tap(sel) {
@@ -951,6 +967,22 @@ if (require.main === module) {
       assert.ok(rIf2.items[0].steps.some(st => /조건 안 맞음/.test(st.message)))
       const rIf3 = await mk({ A: fakeDevice('A', { screens, start: 'login' }) }, { scenarios: ifSc, procedures }).run({ items: [{ id: 'IF_FAIL' }] })
       assert.strictEqual(rIf3.items[0].status, 'Fail', 'then 이 실패하면 단계 실패')
+      // unless: 지금 안 보일 때만 / ifNoVar: 값이 없을 때만 — 값은 다음 항목에도 이어진다
+      const unSc = new Map(Object.entries({
+        UN: { id: 'UN', roles: ['A'], pre: [], steps: [{ unless: { text: '채널 test1' }, dev: 'A', then: [{ dev: 'A', do: 'tap', sel: { text: '로그인' } }] }, { dev: 'A', expect: 'visible', sel: { text: '채널 test1' } }], teardown: [] },
+        NV1: { id: 'NV1', roles: ['A'], pre: [], steps: [{ ifNoVar: 'ch', then: [{ dev: 'A', do: 'tap', sel: { text: 'PTT' } }, { dev: 'A', do: 'save', name: 'ch', sel: { textMatches: '^채널 ' }, match: '^채널 (.+)$' }] }], teardown: [] },
+        NV2: { id: 'NV2', roles: ['A'], pre: [], steps: [{ ifNoVar: 'ch', then: [{ dev: 'A', do: 'tap', sel: { text: 'PTT' } }] }, { dev: 'A', expect: 'visible', sel: { text: '채널 $var.ch' } }], teardown: [] },
+      }))
+      const UL = fakeDevice('A', { screens, start: 'login', transitions: { 로그인: 'main' } })
+      const UM = fakeDevice('A', { screens, start: 'main' })
+      assert.strictEqual((await mk({ A: UL }, { scenarios: unSc, procedures }).run({ items: [{ id: 'UN' }] })).items[0].status, 'Pass')
+      assert.deepStrictEqual(UL.st.taps, ['로그인'], '안 보이면 then 실행')
+      assert.strictEqual((await mk({ A: UM }, { scenarios: unSc, procedures }).run({ items: [{ id: 'UN' }] })).items[0].status, 'Pass')
+      assert.deepStrictEqual(UM.st.taps, [], '보이면 건너뜀')
+      const NV = fakeDevice('A', { screens, start: 'main' })
+      const rNv = await mk({ A: NV }, { scenarios: unSc, procedures }).run({ items: [{ id: 'NV1' }, { id: 'NV2' }] })
+      assert.deepStrictEqual(rNv.items.map(i => i.status), ['Pass', 'Pass'])
+      assert.deepStrictEqual(NV.st.taps, ['PTT'], '값이 이미 있으면 다음 항목에서 다시 읽지 않는다')
     }
 
     // 한글 키보드: 영문이 자모로 들어가면 언어를 바꿔 다시 입력한다
