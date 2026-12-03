@@ -19,8 +19,13 @@ const BOUNDS_RE = /^\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]$/
 
 const SELECTOR_KEYS = [
   'text', 'textContains', 'textMatches', 'desc', 'descContains', 'id', 'class',
-  'enabled', 'checked', 'clickable', 'index', 'xy',
+  'enabled', 'checked', 'clickable', 'index', 'xy', 'at', 'anyWindow',
 ]
+
+// at 이 허용하는 범위. 0~1 은 찾은 요소 안, 그 밖은 요소 바깥이다(요소 크기 배수).
+// 이름 있는 글자 옆의 이름 없는 버튼(플로팅 마이크 등)을 누를 때 쓴다.
+const AT_MIN = -10
+const AT_MAX = 10
 
 // 덤프 표준 출력에서 XML 만 남긴다. XML 이 아니면 '' (오류 문구만 온 경우)
 function stripDumpTail(raw) {
@@ -119,6 +124,18 @@ function selectorError(sel) {
     return 'index 는 0 이상의 정수여야 합니다'
   }
   if (keys.length === 1 && keys[0] === 'index') return 'index 만으로는 찾을 수 없습니다'
+  if (sel.at !== undefined) {
+    const ok = Array.isArray(sel.at) && sel.at.length === 2 &&
+      sel.at.every(v => typeof v === 'number' && Number.isFinite(v) && v >= AT_MIN && v <= AT_MAX)
+    if (!ok) return `at 은 찾은 요소 기준 [가로, 세로] 비율이어야 합니다 (0~1 은 요소 안, ${AT_MIN}~${AT_MAX} 까지 바깥)`
+    if (sel.xy !== undefined) return 'at 은 xy 와 함께 쓸 수 없습니다'
+    if (keys.every(k => k === 'at' || k === 'index')) return 'at 은 요소를 찾는 조건과 함께 써야 합니다'
+  }
+  if (sel.anyWindow !== undefined) {
+    if (typeof sel.anyWindow !== 'boolean') return 'anyWindow 는 true/false 여야 합니다'
+    if (sel.xy !== undefined) return 'anyWindow 는 xy 와 함께 쓸 수 없습니다'
+    if (keys.every(k => ['anyWindow', 'at', 'index'].includes(k))) return 'anyWindow 는 요소를 찾는 조건과 함께 써야 합니다'
+  }
   return null
 }
 
@@ -173,7 +190,16 @@ function resolvePoint(nodes, sel, screen) {
     return { x: Math.round(sc.width * sel.xy[0]), y: Math.round(sc.height * sel.xy[1]) }
   }
   const n = find(nodes, sel)
-  return n ? { x: n.cx, y: n.cy, node: n } : null
+  return n ? { ...pointOf(n, sel), node: n } : null
+}
+
+// 찾은 노드에서 누를 곳. 기본은 중심, sel.at = [가로, 세로] 비율이면 노드 기준 그 위치.
+// Flutter 체크박스처럼 한 노드 안에서 왼쪽(체크)과 글자(약관 링크)가 다른 동작을 할 때 쓴다.
+// 0~1 밖이면 노드 바깥 — 예: [0.5, -1.4] 는 노드 위쪽으로 높이 1.4배 떨어진 곳.
+function pointOf(node, sel) {
+  if (!sel || !Array.isArray(sel.at) || !node.bounds) return { x: node.cx, y: node.cy }
+  const b = node.bounds
+  return { x: Math.round(b.x1 + (b.x2 - b.x1) * sel.at[0]), y: Math.round(b.y1 + (b.y2 - b.y1) * sel.at[1]) }
 }
 
 // 사람이 읽는 셀렉터 표기 — 로그·실패 사유에 쓴다
@@ -185,7 +211,7 @@ function describeSelector(sel) {
 module.exports = {
   SELECTOR_KEYS,
   stripDumpTail, decodeEntities, parseBounds, centerOf,
-  parseXml, screenOf, selectorError, findAll, find, resolvePoint, describeSelector,
+  parseXml, screenOf, selectorError, findAll, find, resolvePoint, pointOf, describeSelector,
 }
 
 // ── 자가진단 ────────────────────────────────────────────────────
@@ -283,6 +309,28 @@ if (require.main === module) {
   assert.deepStrictEqual([p.x, p.y], [737, 1384])
   assert.strictEqual(resolvePoint(nodes, { text: '없는 버튼' }), null)
   assert.strictEqual(resolvePoint([], { xy: [0.5, 0.5] }), null, '화면 크기를 모르면 null')
+  // at: 노드 안 비율 위치 (Flutter 체크박스 — 왼쪽 네모만 체크, 글자는 약관 링크)
+  const cb = { cx: 540, cy: 1132, bounds: { x1: 192, y1: 1048, x2: 888, y2: 1216 } }
+  assert.deepStrictEqual(pointOf(cb, { text: '서비스 이용약관', at: [0.08, 0.5] }), { x: 248, y: 1132 })
+  assert.deepStrictEqual(pointOf(cb, { text: '서비스 이용약관' }), { x: 540, y: 1132 })
+  const pa = resolvePoint(nodes, { text: '동의하기', at: [0, 0] })
+  assert.ok(pa && pa.x <= p.x && pa.y <= p.y, '노드 왼쪽 위')
+  assert.ok(selectorError({ at: [0.1, 0.5] }), 'at 만으로는 못 찾는다')
+  assert.ok(selectorError({ text: 'a', at: [11, 0] }), 'at 범위')
+  assert.strictEqual(selectorError({ text: 'a', at: [0.5, -1.4] }), null, '요소 바깥도 된다')
+  assert.deepStrictEqual(pointOf({ bounds: { x1: 352, y1: 1233, x2: 772, y2: 1329 }, cx: 562, cy: 1281 }, { text: 'ch', at: [0.5, -1.4] }), { x: 562, y: 1099 })
+  // anyWindow — 모든 창 덤프에서 찾는다 (플로팅)
+  assert.strictEqual(selectorError({ text: 'ch', anyWindow: true }), null)
+  assert.ok(selectorError({ anyWindow: true }), 'anyWindow 만으로는 못 찾는다')
+  assert.ok(selectorError({ text: 'ch', anyWindow: 'yes' }), 'anyWindow 는 불리언')
+  assert.ok(selectorError({ xy: [0.5, 0.5], anyWindow: true }), 'xy 와 같이 못 쓴다')
+  // --windows 덤프(<displays><display><window>…<hierarchy>…)도 노드를 모두 읽는다
+  const WIN = HEAD + '<displays><display id="0"><window index="0" type="TYPE_SYSTEM"><hierarchy rotation="0">' +
+    node({ 'content-desc': '뒤로', bounds: '[0,2256][300,2400]' }) + '</hierarchy></window><window index="1" type="TYPE_SYSTEM"><hierarchy rotation="0">' +
+    node({ text: 'v55-테스트 채널10', package: 'net.zerotalk.user', bounds: '[352,1233][772,1329]' }) + '</hierarchy></window></display></displays>'
+  assert.deepStrictEqual(parseXml(WIN).map(n => n.label), ['뒤로', 'v55-테스트 채널10'])
+  assert.ok(selectorError({ xy: [0.1, 0.1], at: [0.1, 0.1] }), 'xy 와 같이 못 쓴다')
+  assert.strictEqual(selectorError({ text: 'a', at: [0.1, 0.5] }), null)
 
   // 셀렉터 검증
   assert.strictEqual(selectorError({ text: '확인' }), null)

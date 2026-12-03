@@ -25,6 +25,8 @@ const fs = require('fs')
 const hid = require('./hid-keyboard')
 
 const FALLBACK_VER = '4.1'
+// PC 가 넣은 클립보드가 기기 메시지로 되돌아오면 이 시간 안의 같은 글자는 에코로 본다
+const CLIPBOARD_ECHO_MS = 5000
 const H264_CODEC_ID = 0x68323634  // ASCII "h264"
 
 // UHID 가상 키보드 식별자. Android 는 이 조합을 키로 물리 키보드 레이아웃 설정을
@@ -79,6 +81,10 @@ class MirrorBridge {
     this._deviceMessageBuffer = Buffer.alloc(0)
     this._clipboardSequence = 0n
     this._pendingClipboardSequences = new Set()
+    // PC 가 기기에 넣은 글자 → 넣은 시각. 기기 클립보드 메시지에는 시퀀스가 없어서
+    // (scrcpy DEVICE_MSG_TYPE_CLIPBOARD = 유형 1B + 길이 4B + 글자) 되돌아온 에코는 글자로 거른다.
+    // 키보드 폴백(붙여넣기 입력)이 PC 클립보드를 덮어쓰지 않게 하려는 것이다.
+    this._recentSentClipboard = new Map()
   }
 
   // UHID 는 API 레벨이 아니라 /dev/uhid 에 대한 SELinux 정책에 달려 있다.
@@ -622,6 +628,9 @@ class MirrorBridge {
     if (this._pendingClipboardSequences.size > 64) {
       this._pendingClipboardSequences.delete(this._pendingClipboardSequences.values().next().value)
     }
+    const now = Date.now()
+    this._recentSentClipboard.set(text, now)
+    for (const [t, at] of this._recentSentClipboard) if (now - at > CLIPBOARD_ECHO_MS) this._recentSentClipboard.delete(t)
     const buf = Buffer.alloc(14 + textBytes.length)
     buf.writeUInt8(9, 0) // TYPE_SET_CLIPBOARD
     buf.writeBigUInt64BE(sequence, 1)
@@ -642,19 +651,20 @@ class MirrorBridge {
     while (buf.length - offset >= 1) {
       const type = buf.readUInt8(offset)
       let messageSize
-      if (type === 0) { // DEVICE_MSG_TYPE_CLIPBOARD: type + sequence + UTF-8 length + text
-        if (buf.length - offset < 13) break
-        const sequence = buf.readBigUInt64BE(offset + 1).toString()
-        const textLength = buf.readUInt32BE(offset + 9)
+      if (type === 0) { // DEVICE_MSG_TYPE_CLIPBOARD: type(1) + UTF-8 length(4) + text — 시퀀스 없음
+        if (buf.length - offset < 5) break
+        const textLength = buf.readUInt32BE(offset + 1)
         if (textLength > 1024 * 1024) {
           this.log('기기 클립보드 메시지가 1MB를 넘어 무시합니다')
           offset = buf.length
           break
         }
-        messageSize = 13 + textLength
+        messageSize = 5 + textLength
         if (buf.length - offset < messageSize) break
-        const text = buf.toString('utf8', offset + 13, offset + messageSize)
-        if (this._pendingClipboardSequences.delete(sequence)) {
+        const text = buf.toString('utf8', offset + 5, offset + messageSize)
+        const sentAt = this._recentSentClipboard.get(text)
+        if (sentAt !== undefined && Date.now() - sentAt <= CLIPBOARD_ECHO_MS) {
+          this._recentSentClipboard.delete(text)
           this.log('기기 클립보드 에코 무시')
         } else {
           this.onClipboard?.(text)
@@ -849,16 +859,26 @@ if (require.main === module) {
     binDir: '.',
     onClipboard: text => clipboardMessages.push(text),
   })
-  const clipboardText = Buffer.from('테스트 클립보드', 'utf8')
-  const deviceClipboard = Buffer.alloc(13 + clipboardText.length)
-  deviceClipboard.writeUInt8(0, 0)
-  deviceClipboard.writeBigUInt64BE(7n, 1)
-  deviceClipboard.writeUInt32BE(clipboardText.length, 9)
-  clipboardText.copy(deviceClipboard, 13)
-  bridge._handleDeviceMessages(deviceClipboard.subarray(0, 6))
+  // scrcpy DEVICE_MSG_TYPE_CLIPBOARD = 유형(0) 1B + 길이 4B + UTF-8 글자 (시퀀스 없음 — 2026-12-03 실기기 로그로 확인:
+  // 시퀀스가 있다고 읽으면 글자 일부를 길이로 읽어 "1MB 를 넘어 무시" 로 전부 버려졌다)
+  const deviceClip = str => {
+    const t = Buffer.from(str, 'utf8')
+    const b = Buffer.alloc(5 + t.length)
+    b.writeUInt8(0, 0); b.writeUInt32BE(t.length, 1); t.copy(b, 5)
+    return b
+  }
+  const deviceClipboard = deviceClip('테스트 클립보드')
+  bridge._handleDeviceMessages(deviceClipboard.subarray(0, 3))
   assert.deepStrictEqual(clipboardMessages, [], '분할된 클립보드 메시지를 조기 처리했다')
-  bridge._handleDeviceMessages(deviceClipboard.subarray(6))
+  bridge._handleDeviceMessages(deviceClipboard.subarray(3))
   assert.deepStrictEqual(clipboardMessages, ['테스트 클립보드'], '기기 클립보드 메시지 파싱 실패')
+  // 메시지 둘이 한 번에 오고, 뒤에 ACK(유형 1 + 시퀀스 8B)가 붙어 와도 차례로 처리한다
+  const ack = Buffer.alloc(9); ack.writeUInt8(1, 0); ack.writeBigUInt64BE(3n, 1)
+  bridge._handleDeviceMessages(Buffer.concat([deviceClip('abc'), deviceClip('한글 복사'), ack]))
+  assert.deepStrictEqual(clipboardMessages.slice(1), ['abc', '한글 복사'], '연달아 온 클립보드 메시지 처리 실패')
+  assert.strictEqual(bridge._deviceMessageBuffer.length, 0, '처리하고 남은 바이트가 있다')
+  clipboardMessages.length = 0
+  clipboardMessages.push('테스트 클립보드')
 
   let sentClipboard
   bridge.controlSock = { destroyed: false, write: data => { sentClipboard = Buffer.from(data) } }
@@ -892,10 +912,12 @@ if (require.main === module) {
   assert.strictEqual(sentScroll.readInt16BE(15), -32768)
   assert.strictEqual(sentScroll.readInt32BE(17), 0)
   bridge.controlSock.write = data => { sentClipboard = Buffer.from(data) }
-  const echo = Buffer.from(deviceClipboard)
-  echo.writeBigUInt64BE(1n, 1)
-  bridge._handleDeviceMessages(echo)
+  // PC 가 넣은 글자가 기기 메시지로 되돌아오면 무시한다 (한 번만)
+  bridge._handleDeviceMessages(deviceClip('PC 클립보드'))
   assert.deepStrictEqual(clipboardMessages, ['테스트 클립보드'], 'PC에서 보낸 클립보드 에코를 무시하지 못했다')
+  bridge._handleDeviceMessages(deviceClip('PC 클립보드'))
+  assert.deepStrictEqual(clipboardMessages, ['테스트 클립보드', 'PC 클립보드'], '에코를 거른 뒤 같은 글자를 다시 복사하면 받아야 한다')
+  clipboardMessages.length = 1
   bridge.injectText({ text: '키 입력' })
   assert.strictEqual(sentClipboard.readBigUInt64BE(1), 2n)
   assert.strictEqual(sentClipboard.readUInt8(9), 1, '키보드 폴백에서 붙여넣기가 실행되지 않았다')

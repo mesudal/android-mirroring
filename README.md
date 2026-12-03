@@ -120,12 +120,14 @@ QA 탭에서 체크리스트를 가져와 항목을 차례로 실행하고, 회�
 ```
 
 - 동작: `tap` `longPress` `tapAt` `swipe` `scrollTo` `type` `key` `launch` `stop` `clearData` `sleep` `adb` `network` `screenOff` `screenOn` `openNotifications` `closeNotifications` `permission` `overlay` `location` `snapshot`
-- 판정: `visible` `gone` `activity` `appRunning` `appNotRunning` `audioPlaying` `audioSilent` `count` `sameAsSnapshot`
+- 판정: `visible` `gone`(그동안 한 번도 안 보임) `disappears`(곧 사라짐) `activity` `appRunning` `appNotRunning` `audioPlaying` `audioSilent` `count` `sameAsSnapshot`
+- 값 저장: `save`(찾은 글자를 `$var.이름` 으로 — 채널명·닉네임처럼 단체마다 다른 값)
 - 흐름: `parallel`(동시에), `prompt`(사람 확인 후 계속), `ask`(사람 판정), `use`(공통 절차). `"optional": true` 단계는 안 나와도 건너뜁니다
-- 셀렉터: `text` `textContains` `textMatches` `desc` `id` `class` `index` `xy` (제로톡은 글자가 설명(content-desc)으로 와서 `text` 계열이 둘 다 봅니다)
+- 셀렉터: `text` `textContains` `textMatches` `desc` `id` `class` `index` `checked` `clickable` `xy` `at` `anyWindow` (제로톡은 글자가 설명(content-desc)으로 와서 `text` 계열이 둘 다 봅니다. `at: [가로, 세로]` 는 찾은 요소 안 비율 위치를 누릅니다 — 글자와 체크박스가 한 요소인 약관 동의 등)
 - 변수: `$account.id` `$account.password` (그 기기의 테스트 계정), `$accounts.B.id`
 - `mode`: `auto` / `semi`(중간에 사람 개입) / `manual`(사전 상태만 자동, 판정은 사람). `variants`: 해당 앱 타입만. `update`: 업데이트 테스트에서 `before` / `after` / `both`
 - 앱에 들어 있는 공통 절차(`qa/scenarios/zerotalk/_common.json`): **처음 실행 동의·권한 통과**, **앱 최초 설치 상태로 실행**, **이메일 로그인**
+- 앱에 들어 있는 단체 사용자 시나리오: `user-basic.json`(자동 로그인·PTT 송수신·연장·가로채기·음소거·수신 표시, 두 기기) · `user-first-run.json`(앱 데이터를 지우는 최초 실행·로그인 화면 — 끝나면 역할 A 의 테스트 계정으로 다시 로그인하므로 역할 A 에 계정을 배정해 둡니다)
 
 **3. 테스트 계정** — **테스트 계정** 에서 등록하고 역할 카드마다 고릅니다. 비밀번호는 이 PC 에 암호화해 두고 화면·로그·결과에 남기지 않습니다.
 

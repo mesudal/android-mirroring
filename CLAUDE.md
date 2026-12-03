@@ -78,7 +78,7 @@ renderer: WebSocket → WebCodecs VideoDecoder → <canvas>
   - 한/영·한자(`Lang1`/`Lang2` = 0x90/0x91)는 scrcpy 기본 디스크립터 범위(0x65) 밖이라 `EXTENDED_MAX_USAGE` 디스크립터를 직접 만들어 쓴다. 이때 **Logical Maximum 은 2바이트 형식(`0x26 lo hi`)이어야 한다** — 1바이트(`0x25`)로 두면 0x91 이 음수로 읽혀 디스크립터가 조용히 망가진다. Windows 는 이 토글 키에 `keyup` 을 주지 않아 눌림 집합에서 직접 떼어낸다(`TAP_ONLY`).
   - 클립보드 폴백: scrcpy 의 `TYPE_INJECT_TEXT` 는 한글을 주입하지 못하므로 `TYPE_SET_CLIPBOARD(9) + paste:true` 를 쓴다. 숨은 `textarea` 값을 60ms 디바운스 후 이전 전송분과 공통 접두사 비교 → 차이만큼 백스페이스 + 나머지 붙여넣기 (`syncText()`). **이 디바운스와 순서가 한글 조합 레이스 컨디션("기서서" 현상)의 핵심이므로 임의로 줄이지 말 것.** 저장소에서 가장 취약한 로직이며 폐기 검토 중이다 (`docs/TODO.md` 2번).
 
-**클립보드 공유와 키보드 폴백은 별개다.** 미러링 중 PC 클립보드는 500ms 간격으로 확인해 Android와 동기화하고, 기기의 클립보드 메시지는 제어 소켓에서 읽어 PC에 반영한다. scrcpy 시퀀스 번호로 에코를 걸러내며, 텍스트만 지원하고 1MiB를 넘는 텍스트는 무시한다. 키보드 입력 폴백은 기존처럼 scrcpy 클립보드 붙여넣기를 사용한다.
+**클립보드 공유와 키보드 폴백은 별개다.** 미러링 중 PC 클립보드는 500ms 간격으로 확인해 Android와 동기화하고, 기기의 클립보드 메시지는 제어 소켓에서 읽어 PC에 반영한다. **기기 → PC 메시지(`DEVICE_MSG_TYPE_CLIPBOARD`)는 `유형 1B + 길이 4B + 글자` 로 시퀀스가 없다** — 시퀀스는 PC → 기기 `SET_CLIPBOARD` 와 그 ACK 에만 있다. 예전 코드가 기기 메시지에도 8B 시퀀스가 있다고 읽어 글자 일부를 길이로 해석했고, 휴대폰에서 복사한 글자가 전부 "1MB 를 넘어 무시" 로 버려졌다(2026-12-03 로그로 확인, 1.2.22 에서 수정). 그래서 에코(PC 가 넣은 글자가 되돌아오는 것, 키보드 폴백 붙여넣기 포함)는 최근 5초 안에 PC 가 보낸 같은 글자로 거른다(`_recentSentClipboard`). 텍스트만 지원하고 1MiB를 넘는 텍스트는 무시한다. 키보드 입력 폴백은 기존처럼 scrcpy 클립보드 붙여넣기를 사용한다.
 
 Android 개발자 옵션의 `show_touches` 는 물리 터치만 표시하고 scrcpy 가 주입한 PC 클릭은 표시하지 않는다. 녹화는 Android `screenrecord` 원본을 저장하므로 PC에서 누른 위치는 녹화 영상에 표시되지 않는다.
 
@@ -133,7 +133,10 @@ main.js          qa:accounts-* / qa:checklist(-import) / qa:scenarios / qa:run �
 - **서명 비교는 기기 `dumpsys package` 의 `signatures:[xxxxxxxx]` 값과 한다.** 이 값은 인증서 DER 의 Java `Arrays.hashCode(byte[])` 를 16진수로 쓴 것이라 `signerHash()` 로 같은 값을 계산한다(SM-G986N 에서 무료용 v3·관리자 v2 APK 로 일치 확인). v1(JAR) 서명만 있으면 서명은 "확인하지 못함" 경고로 두고 막지 않는다. 판정은 `checkUpdate()`: 패키지 불일치·최소 SDK·서명 다름·낮은 버전은 설치 불가, 같은 버전·미설치는 경고.
 - **드라이버는 기기 1대당 하나다** (`createDriver({ adb, serial })`, `main.js` 의 `getQaDriver()` 가 캐시). 드라이버가 그 기기의 adb 명령 큐를 들고 있어 같은 기기 명령은 순서대로, 다른 기기는 병렬로 돈다. 모든 메서드는 예외 대신 `{ ok, message }` 를 돌려준다.
 - **제로톡(`net.zerotalk.free`)은 Flutter 다.** 글자가 `text` 가 아니라 `content-desc` 로 오고 `resource-id` 는 전부 비어 있다(SM-G986N / Android 13 실측). 그래서 `text` · `textContains` · `textMatches` 셀렉터는 **둘 다** 본다. `{ id: ... }` 셀렉터는 이 앱에서 쓸 수 없다.
-- 셀렉터 종류와 검증은 `qa-xml.js` 의 `SELECTOR_KEYS` / `selectorError()` 한 곳이다. 넓이 0 노드(`[0,0][0,0]`)는 매칭에서 빠진다.
+- 셀렉터 종류와 검증은 `qa-xml.js` 의 `SELECTOR_KEYS` / `selectorError()` 한 곳이다. 넓이 0 노드(`[0,0][0,0]`)는 매칭에서 빠진다. `at: [가로, 세로]`(0~1)를 붙이면 찾은 노드의 중심 대신 노드 안 그 비율 위치를 누른다(`pointOf()`) — 단체용 약관 동의의 Flutter 체크박스는 노드 하나가 왼쪽 네모(체크)와 글자(약관 링크 — 중심을 누르면 약관 화면이 열린다)를 함께 덮는다. `at` 은 -10~10 까지 받아 요소 **바깥**도 누른다(이름 없는 플로팅 마이크·톱니를 채널명 글자 기준으로). `anyWindow: true` 는 `uiautomator dump --windows`(모든 창)에서 찾는다 — 다른 앱 위에 뜬 플로팅 창은 일반 덤프에 없다. 시스템 창(내비게이션 바 "뒤로" 등)도 섞이므로 필요한 셀렉터에만 켠다.
+- **`gone` 은 "제한 시간 동안 한 번도 안 보임"이다** — 보는 즉시 실패한다. 조작 직후 "곧 사라짐"은 `disappears`(사라질 때까지 기다림)로 쓴다. 반대로 쓰면 사라지는 속도에 따라 들쭉날쭉 실패한다.
+- 드라이버 `type`(`adb input text`)은 **기기 키보드 언어의 영향을 받는다** — 삼성 키보드가 한글 상태면 영문이 자모(`a`→`ㅁ`)로 들어간다. 시나리오 입력값은 숫자로 쓴다(계정 아이디처럼 영문이 꼭 필요하면 키보드를 영문으로 두고 시작). 제로톡 대화 입력은 엔터 키가 보내기다.
+- 시나리오 `save` 단계(`{ do:'save', name, sel, match? }`)는 찾은 요소 글자(정규식 `match` 의 첫 괄호)를 `$var.<name>` 으로 저장한다 — 지금 채널명·상대 닉네임처럼 테스트 단체마다 다른 값을 파일에 적지 않으려고. 공통 절차는 **파일 단위로 검증**되므로 다른 파일의 절차를 `use` 하면 오류다(시나리오는 다른 파일 절차를 써도 된다).
 - `qa:packages` 는 `pm list packages -3 --user 0` 을 쓴다. 보안 폴더가 있는 기기는 `--user` 없이 조회하면 `Shell does not have permission to access user 150` 으로 실패한다.
 - 드라이버의 기기 상태 명령(네트워크·권한·오버레이·배터리 최적화·위치)은 **아직 실기기에서 돌려 보지 않았다.** 무선 ADB 로 붙은 기기는 네트워크 차단을 거부한다(와이파이를 끄면 adb 가 끊겨 되돌릴 수 없다).
 

@@ -179,6 +179,23 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
         case 'permission': r = await d.permission(s.pkg || pkg, s.perm, s.grant); break
         case 'overlay': r = await d.overlay(s.pkg || pkg, s.allow); break
         case 'location': r = await d.location(s.on); break
+        case 'save': {
+          // 화면에서 읽은 글자를 $var.<name> 으로 저장한다 — 지금 채널명·상대 닉네임처럼
+          // 테스트 단체마다 다른 값을 시나리오에 적지 않고 쓰기 위해서다. match 가 있으면 그 정규식의
+          // 첫 괄호(없으면 맞은 전체)만 저장한다.
+          const f = await d.waitFor(s.sel, waitOpts)
+          if (!f.ok) { r = f; break }
+          let v = String(f.node?.label || '').trim()
+          if (s.match) {
+            const m = new RegExp(s.match).exec(v)
+            if (!m) { r = { ok: false, message: `"${v}" 에서 ${s.match} 를 찾지 못했습니다` }; break }
+            v = (m[1] ?? m[0]).trim()
+          }
+          if (!v) { r = { ok: false, message: `저장할 글자가 비어 있습니다: ${qx.describeSelector(s.sel)}` }; break }
+          ctx.vars[s.name] = v
+          r = { ok: true, message: `$var.${s.name} = ${v}` }
+          break
+        }
         case 'snapshot': {
           const dump = await d.dump()
           if (!dump.ok) { r = dump; break }
@@ -201,6 +218,10 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
       case 'gone': {
         const r = await d.waitGone(s.sel, { timeout: s.timeout ?? DEFAULT_TIMEOUT.gone })
         return { ok: !!r.ok, message: r.ok ? `안 보임: ${qx.describeSelector(s.sel)}` : r.message }
+      }
+      case 'disappears': {
+        const r = await d.waitDisappear(s.sel, waitOpts)
+        return { ok: !!r.ok, message: r.ok ? `사라짐: ${qx.describeSelector(s.sel)}` : r.message }
       }
       case 'activity': {
         const r = await poll(async () => {
@@ -513,6 +534,7 @@ if (require.main === module) {
       async dump() { return { ok: true, xml: `<hierarchy>${st.screen}</hierarchy>`, nodes: nodes() } },
       async waitFor(sel) { const n = find(sel); return n ? { ok: true, node: n } : { ok: false, message: `요소 없음: ${qx.describeSelector(sel)}` } },
       async waitGone(sel) { return find(sel) ? { ok: false, message: '보이면 안 되는 요소' } : { ok: true } },
+      async waitDisappear(sel) { return find(sel) ? { ok: false, message: '사라지지 않음' } : { ok: true } },
       async tap(sel) {
         const n = find(sel)
         if (!n) return { ok: false, message: `요소 없음: ${qx.describeSelector(sel)}` }
@@ -596,6 +618,13 @@ if (require.main === module) {
       CRASH: { id: 'CRASH', roles: ['A'], pre: [], steps: [{ dev: 'A', do: 'tap', sel: { text: '동의하기' } }], teardown: [] },
       SEMI: { id: 'SEMI', mode: 'semi', roles: ['A'], pre: [], steps: [{ do: 'prompt', message: '관리자 페이지에서 재시작 요청을 보내 주세요' }, { dev: 'A', expect: 'appRunning' }], teardown: [] },
       COUNT: { id: 'COUNT', roles: ['A'], pre: [], steps: [{ dev: 'A', expect: 'count', sel: { class: 'Button' }, op: '>=', value: 3 }], teardown: [] },
+      DISAPPEAR: { id: 'DISAPPEAR', roles: ['A'], pre: [], steps: [{ dev: 'A', do: 'tap', sel: { text: '동의하기' } }, { dev: 'A', expect: 'disappears', sel: { text: '동의하기' } }, { dev: 'A', expect: 'disappears', sel: { text: '로그인' }, timeout: 10 }], teardown: [] },
+      SAVE: {
+        id: 'SAVE', roles: ['A', 'B'], pre: [],
+        steps: [{ dev: 'A', do: 'save', name: 'ch', sel: { textMatches: '^채널 ' }, match: '^채널 (.+)$' }, { dev: 'B', expect: 'visible', sel: { text: '채널 $var.ch' } }],
+        teardown: [],
+      },
+      SAVE_MISS: { id: 'SAVE_MISS', roles: ['A'], pre: [], steps: [{ dev: 'A', do: 'save', name: 'x', sel: { text: 'PTT' }, match: '^\d+$' }], teardown: [] },
     }))
 
     // ── 일반 실행 ──
@@ -685,6 +714,14 @@ if (require.main === module) {
     const A2 = fakeDevice('A', { screens, start: 'main', crashOnTap: '' })
     const B2 = fakeDevice('B', { screens, start: 'main' })
     const r2 = await mk({ A: A2, B: B2 }, { scenarios, procedures }).run({ items: [{ id: 'TWO_DEV' }, { id: 'COUNT' }] })
+    // disappears — 조작 뒤 사라지면 통과, 남아 있으면 실패
+    const rDis = await mk({ A: fakeDevice('A', { screens, start: 'consent', transitions: { 동의하기: 'login' } }) }, { scenarios, procedures }).run({ items: [{ id: 'DISAPPEAR' }] })
+    assert.strictEqual(rDis.items[0].status, 'Fail', '남아 있는 요소는 실패')
+    assert.ok(rDis.items[0].steps.some(st => /사라짐: text="동의하기"/.test(st.message || '')), '사라진 요소는 통과')
+    // save — A 화면에서 읽은 채널명을 B 판정에 쓴다. 정규식이 안 맞으면 실패
+    const rSave = await mk({ A: fakeDevice('A', { screens, start: 'main' }), B: fakeDevice('B', { screens, start: 'main' }) }, { scenarios, procedures }).run({ items: [{ id: 'SAVE' }, { id: 'SAVE_MISS' }] })
+    assert.deepStrictEqual(rSave.items.map(i => i.status), ['Pass', 'Fail'], 'save 로 저장한 값을 다른 기기 판정에 쓴다')
+    assert.ok(rSave.items[0].steps.some(st => /\$var\.ch = test1/.test(st.message || '')), '저장 값이 기록에 남는다')
     assert.strictEqual(r2.items[0].status, 'Pass', JSON.stringify(r2.items[0]))
     assert.deepStrictEqual(B2.st.taps, ['PTT'])
     assert.strictEqual(r2.items[1].status, 'Fail', '버튼 2개 < 3')
