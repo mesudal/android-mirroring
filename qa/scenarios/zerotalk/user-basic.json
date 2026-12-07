@@ -10,9 +10,10 @@
         "dev": "$dev",
         "expect": "visible",
         "sel": {
-          "textMatches": "^(눌러서 말하기|탭 2개 중 1번째|뒤로|확인|전화번호로 로그인|아이디 로그인|동의하기|서비스 이용 동의|배터리 사용량 최적화 중지|다른 앱 위에 표시)$|필요한 권한입니다|허용하시겠습니까"
+          "textMatches": "^(초대 링크 공유|사용자 추가|앱을 종료 하시겠습니까\\?|눌러서 말하기|탭 2개 중 1번째|뒤로|확인|전화번호로 로그인|아이디 로그인|동의하기|서비스 이용 동의|배터리 사용량 최적화 중지|다른 앱 위에 표시)$|필요한 권한입니다|허용하시겠습니까|^거리 지도 보기$"
         },
-        "timeout": 20000
+        "timeout": 20000,
+        "optional": true
       },
       {
         "unless": {
@@ -20,6 +21,62 @@
         },
         "dev": "$dev",
         "then": [
+          {
+            "if": {
+              "textMatches": "^(초대 링크 공유|사용자 추가)$"
+            },
+            "dev": "$dev",
+            "timeout": 300,
+            "then": [
+              {
+                "dev": "$dev",
+                "do": "key",
+                "key": "back"
+              },
+              {
+                "dev": "$dev",
+                "do": "sleep",
+                "ms": 800
+              }
+            ]
+          },
+          {
+            "if": {
+              "text": "취소",
+              "class": "Button"
+            },
+            "dev": "$dev",
+            "timeout": 300,
+            "then": [
+              {
+                "dev": "$dev",
+                "do": "tap",
+                "sel": {
+                  "text": "취소",
+                  "class": "Button"
+                }
+              }
+            ]
+          },
+          {
+            "if": {
+              "text": "거리 지도 보기"
+            },
+            "dev": "$dev",
+            "timeout": 300,
+            "then": [
+              {
+                "dev": "$dev",
+                "do": "key",
+                "key": "back"
+              },
+              {
+                "dev": "$dev",
+                "do": "sleep",
+                "ms": 800
+              }
+            ]
+          },
           {
             "if": {
               "text": "뒤로",
@@ -99,6 +156,44 @@
                 "do": "tap",
                 "sel": {
                   "text": "탭 2개 중 1번째"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "unless": {
+          "text": "눌러서 말하기"
+        },
+        "dev": "$dev",
+        "then": [
+          {
+            "dev": "$dev",
+            "do": "stop"
+          },
+          {
+            "dev": "$dev",
+            "do": "launch"
+          },
+          {
+            "dev": "$dev",
+            "do": "sleep",
+            "ms": 3000
+          },
+          {
+            "if": {
+              "textContains": "점검 안내"
+            },
+            "dev": "$dev",
+            "timeout": 3000,
+            "then": [
+              {
+                "dev": "$dev",
+                "do": "tap",
+                "sel": {
+                  "text": "확인",
+                  "class": "Button"
                 }
               }
             ]
@@ -519,7 +614,7 @@
       },
       {
         "if": {
-          "textMatches": "^d+s남은시간$"
+          "textMatches": "^\\d+\\s남은시간$"
         },
         "dev": "$dev",
         "timeout": 300,

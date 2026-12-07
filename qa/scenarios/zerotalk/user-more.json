@@ -379,9 +379,36 @@
     ],
     "메시지 보내기 누름": [
       {
+        "unless": {
+          "class": "Button",
+          "enabled": true
+        },
         "dev": "$dev",
-        "do": "key",
-        "key": "enter"
+        "then": [
+          {
+            "dev": "$dev",
+            "do": "key",
+            "key": "enter"
+          }
+        ]
+      },
+      {
+        "if": {
+          "class": "Button",
+          "enabled": true
+        },
+        "dev": "$dev",
+        "timeout": 500,
+        "then": [
+          {
+            "dev": "$dev",
+            "do": "tap",
+            "sel": {
+              "class": "Button",
+              "enabled": true
+            }
+          }
+        ]
       }
     ],
     "플로팅 띄우기": [
@@ -1168,7 +1195,7 @@
           "dev": "A",
           "expect": "visible",
           "sel": {
-            "textContains": "비공개 설정됨"
+            "textContains": "🔒"
           }
         },
         {
@@ -2763,7 +2790,11 @@
           "do": "tap",
           "sel": {
             "textContains": "채널 입장 알림",
-            "class": "Switch"
+            "class": "Switch",
+            "at": [
+              0.9,
+              0.5
+            ]
           }
         },
         {
