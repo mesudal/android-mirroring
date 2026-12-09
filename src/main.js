@@ -1803,7 +1803,7 @@ ipcMain.handle('qa:run', async (_, opts = {}) => {
       try { saveQaRun(run) } catch (e) { logMirror(`[QA] 실행 기록 저장 실패: ${e.message}`) }
       qaActive = null
       const s = run.summary
-      logMirror(`[QA] 실행 끝 ${runId}: Pass ${s.Pass} · Fail ${s.Fail} · Blocked ${s.Blocked} · 회귀 ${s.regression} · 수정 확인 ${s.fixed}${run.stopped ? ' (중단됨)' : ''}${run.error ? ` — ${run.error}` : ''}`)
+      logMirror(`[QA] 실행 끝 ${runId}: Pass ${s.Pass} · Fail ${s.Fail} · Blocked ${s.Blocked} · 재실패 ${s.regression} · 수정 확인 ${s.fixed}${run.stopped ? ' (중단됨)' : ''}${run.error ? ` — ${run.error}` : ''}`)
       qaSend('qa:progress', { runId, type: 'run-end', summary: s, stopped: run.stopped, error: run.error })
     })()
     return { ok: true, runId, count: sel.items.length }
