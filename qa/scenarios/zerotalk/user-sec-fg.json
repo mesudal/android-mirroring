@@ -1,0 +1,5227 @@
+{
+  "_설명": "단체용 사용자 F(관리자 연계·드로우메뉴·1:1·앱 재시작 요청)·G(설정: PTT 볼륨·잡음 제거·시작모드·지도모드·알림·히스토리·프라이버시·그룹) 대분류 중 시나리오가 없던 항목 초안 (2026-12-03, 실기기 미검증). 긴급알림·1:1 문의 등록·로그아웃·관리자 페이지 재시작 요청·전화·볼륨 버튼은 사람이 한다(prompt). 알림 설정 스위치는 GFA_003 실측처럼 글자+Switch 한 노드로 가정해 checked 로 상태를 본다. 바꾼 설정은 teardown 에서 되돌린다 — 처음 값은 save($var.pttvol·startMode·mapMode·grp0) 또는 ifNoVar 표시($var.nrOn·bgOn)로 기억한다. user-basic.json·user-more.json 의 공통 절차를 함께 쓴다.",
+  "procedures": {
+    "알림 설정 열기": [
+      {
+        "dev": "$dev",
+        "do": "tapAt",
+        "xy": [
+          0.078,
+          0.068
+        ]
+      },
+      {
+        "dev": "$dev",
+        "expect": "visible",
+        "sel": {
+          "text": "설정"
+        },
+        "timeout": 4000
+      },
+      {
+        "dev": "$dev",
+        "do": "tap",
+        "sel": {
+          "text": "설정"
+        }
+      },
+      {
+        "dev": "$dev",
+        "expect": "visible",
+        "sel": {
+          "text": "PTT 설정"
+        },
+        "timeout": 4000
+      },
+      {
+        "dev": "$dev",
+        "do": "scrollTo",
+        "sel": {
+          "text": "알림 설정",
+          "class": "Button"
+        }
+      },
+      {
+        "dev": "$dev",
+        "do": "tap",
+        "sel": {
+          "text": "알림 설정",
+          "class": "Button"
+        }
+      },
+      {
+        "dev": "$dev",
+        "expect": "visible",
+        "sel": {
+          "text": "푸시 알림",
+          "class": "Switch"
+        },
+        "timeout": 4000
+      }
+    ],
+    "푸시 알림 켜기": [
+      {
+        "use": "알림 설정 열기",
+        "dev": "$dev"
+      },
+      {
+        "if": {
+          "text": "푸시 알림",
+          "class": "Switch",
+          "checked": false
+        },
+        "dev": "$dev",
+        "timeout": 500,
+        "then": [
+          {
+            "dev": "$dev",
+            "do": "tap",
+            "sel": {
+              "text": "푸시 알림",
+              "class": "Switch",
+              "at": [
+                0.9,
+                0.5
+              ]
+            }
+          },
+          {
+            "dev": "$dev",
+            "do": "tap",
+            "sel": {
+              "text": "허용"
+            },
+            "timeout": 4000,
+            "optional": true
+          }
+        ]
+      },
+      {
+        "dev": "$dev",
+        "expect": "visible",
+        "sel": {
+          "text": "푸시 알림",
+          "class": "Switch",
+          "checked": true
+        },
+        "timeout": 4000
+      }
+    ],
+    "푸시 알림 끄기": [
+      {
+        "use": "알림 설정 열기",
+        "dev": "$dev"
+      },
+      {
+        "if": {
+          "text": "푸시 알림",
+          "class": "Switch",
+          "checked": true
+        },
+        "dev": "$dev",
+        "timeout": 500,
+        "then": [
+          {
+            "dev": "$dev",
+            "do": "tap",
+            "sel": {
+              "text": "푸시 알림",
+              "class": "Switch",
+              "at": [
+                0.9,
+                0.5
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "dev": "$dev",
+        "expect": "visible",
+        "sel": {
+          "text": "푸시 알림",
+          "class": "Switch",
+          "checked": false
+        },
+        "timeout": 4000
+      }
+    ],
+    "알림 기본값으로": [
+      {
+        "use": "푸시 알림 켜기",
+        "dev": "$dev"
+      },
+      {
+        "if": {
+          "text": "진동",
+          "class": "Switch",
+          "checked": true
+        },
+        "dev": "$dev",
+        "timeout": 500,
+        "then": [
+          {
+            "dev": "$dev",
+            "do": "tap",
+            "sel": {
+              "text": "진동",
+              "class": "Switch",
+              "at": [
+                0.9,
+                0.5
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "if": {
+          "text": "음성 메시지",
+          "class": "Switch",
+          "checked": false
+        },
+        "dev": "$dev",
+        "timeout": 500,
+        "then": [
+          {
+            "dev": "$dev",
+            "do": "tap",
+            "sel": {
+              "text": "음성 메시지",
+              "class": "Switch",
+              "at": [
+                0.9,
+                0.5
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "if": {
+          "text": "텍스트 메시지",
+          "class": "Switch",
+          "checked": false
+        },
+        "dev": "$dev",
+        "timeout": 500,
+        "then": [
+          {
+            "dev": "$dev",
+            "do": "tap",
+            "sel": {
+              "text": "텍스트 메시지",
+              "class": "Switch",
+              "at": [
+                0.9,
+                0.5
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "if": {
+          "text": "이미지 메시지",
+          "class": "Switch",
+          "checked": false
+        },
+        "dev": "$dev",
+        "timeout": 500,
+        "then": [
+          {
+            "dev": "$dev",
+            "do": "tap",
+            "sel": {
+              "text": "이미지 메시지",
+              "class": "Switch",
+              "at": [
+                0.9,
+                0.5
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "if": {
+          "text": "GPS 메시지",
+          "class": "Switch",
+          "checked": false
+        },
+        "dev": "$dev",
+        "timeout": 500,
+        "then": [
+          {
+            "dev": "$dev",
+            "do": "tap",
+            "sel": {
+              "text": "GPS 메시지",
+              "class": "Switch",
+              "at": [
+                0.9,
+                0.5
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "dev": "$dev",
+        "do": "scrollTo",
+        "sel": {
+          "textContains": "히스토리 알림",
+          "class": "Switch"
+        },
+        "optional": true
+      },
+      {
+        "if": {
+          "textContains": "히스토리 알림",
+          "class": "Switch",
+          "checked": false
+        },
+        "dev": "$dev",
+        "timeout": 500,
+        "then": [
+          {
+            "dev": "$dev",
+            "do": "tap",
+            "sel": {
+              "textContains": "히스토리 알림",
+              "class": "Switch",
+              "at": [
+                0.9,
+                0.15
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "메인으로 돌아가기": [
+      {
+        "dev": "$dev",
+        "do": "key",
+        "key": "back"
+      },
+      {
+        "dev": "$dev",
+        "do": "sleep",
+        "ms": 800
+      },
+      {
+        "unless": {
+          "text": "눌러서 말하기"
+        },
+        "dev": "$dev",
+        "then": [
+          {
+            "dev": "$dev",
+            "do": "key",
+            "key": "back"
+          },
+          {
+            "dev": "$dev",
+            "do": "sleep",
+            "ms": 800
+          }
+        ]
+      },
+      {
+        "unless": {
+          "text": "눌러서 말하기"
+        },
+        "dev": "$dev",
+        "then": [
+          {
+            "dev": "$dev",
+            "do": "key",
+            "key": "back"
+          },
+          {
+            "dev": "$dev",
+            "do": "sleep",
+            "ms": 800
+          }
+        ]
+      },
+      {
+        "dev": "$dev",
+        "expect": "visible",
+        "sel": {
+          "text": "눌러서 말하기"
+        },
+        "timeout": 5000
+      }
+    ],
+    "프라이버시 모드 열기": [
+      {
+        "dev": "$dev",
+        "do": "tapAt",
+        "xy": [
+          0.078,
+          0.068
+        ]
+      },
+      {
+        "dev": "$dev",
+        "expect": "visible",
+        "sel": {
+          "text": "설정"
+        },
+        "timeout": 4000
+      },
+      {
+        "dev": "$dev",
+        "do": "tap",
+        "sel": {
+          "text": "설정"
+        }
+      },
+      {
+        "dev": "$dev",
+        "expect": "visible",
+        "sel": {
+          "text": "PTT 설정"
+        },
+        "timeout": 4000
+      },
+      {
+        "dev": "$dev",
+        "do": "scrollTo",
+        "sel": {
+          "text": "프라이버시 모드"
+        }
+      },
+      {
+        "dev": "$dev",
+        "do": "tap",
+        "sel": {
+          "text": "프라이버시 모드"
+        }
+      },
+      {
+        "dev": "$dev",
+        "expect": "visible",
+        "sel": {
+          "textContains": "채널 입장 알림"
+        },
+        "timeout": 4000
+      }
+    ],
+    "히스토리 저장 설정 열기": [
+      {
+        "dev": "$dev",
+        "do": "tapAt",
+        "xy": [
+          0.078,
+          0.068
+        ]
+      },
+      {
+        "dev": "$dev",
+        "expect": "visible",
+        "sel": {
+          "text": "설정"
+        },
+        "timeout": 4000
+      },
+      {
+        "dev": "$dev",
+        "do": "tap",
+        "sel": {
+          "text": "설정"
+        }
+      },
+      {
+        "dev": "$dev",
+        "expect": "visible",
+        "sel": {
+          "text": "PTT 설정"
+        },
+        "timeout": 4000
+      },
+      {
+        "dev": "$dev",
+        "do": "scrollTo",
+        "sel": {
+          "text": "히스토리 저장 설정"
+        }
+      },
+      {
+        "dev": "$dev",
+        "do": "tap",
+        "sel": {
+          "text": "히스토리 저장 설정"
+        }
+      },
+      {
+        "dev": "$dev",
+        "expect": "visible",
+        "sel": {
+          "textMatches": "사용 중 \\(\\d+%\\) / 최대 \\d+"
+        },
+        "timeout": 4000
+      }
+    ]
+  },
+  "scenarios": [
+    {
+      "variants": [
+        "user"
+      ],
+      "id": "ZRT_FAA_001",
+      "title": "긴급알림 요청",
+      "mode": "semi",
+      "roles": [
+        "A"
+      ],
+      "pre": [
+        {
+          "use": "메인 화면",
+          "dev": "A"
+        },
+        {
+          "use": "채널명 저장",
+          "dev": "A"
+        }
+      ],
+      "steps": [
+        {
+          "use": "플로팅 띄우기",
+          "dev": "A"
+        },
+        {
+          "use": "플로팅 톱니",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "text": "확장 기능 보이기",
+            "anyWindow": true
+          },
+          "optional": true
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "textContains": "긴급",
+            "anyWindow": true
+          },
+          "timeout": 3000
+        },
+        {
+          "do": "prompt",
+          "message": "관리자 앱(net.zerotalk.admin)이 설치·관리자 계정 로그인된 다른 휴대폰을 준비해 주세요.\n그다음 이 기기(역할 A) 플로팅의 [긴급알림]을 직접 눌러 요청해 주세요. 실제 관리자에게도 알림이 갈 수 있습니다."
+        },
+        {
+          "do": "ask",
+          "message": "관리자 앱에 이 사용자의 긴급알림 요청이 들어왔으면 Pass 입니다."
+        }
+      ],
+      "teardown": [
+        {
+          "use": "플로팅 톱니",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "text": "확장 기능 숨기기",
+            "anyWindow": true
+          },
+          "optional": true
+        },
+        {
+          "use": "강제 정리",
+          "dev": "A"
+        }
+      ]
+    },
+    {
+      "variants": [
+        "user"
+      ],
+      "id": "ZRT_FBA_001",
+      "title": "내정보",
+      "mode": "auto",
+      "roles": [
+        "A"
+      ],
+      "pre": [
+        {
+          "use": "메인 화면",
+          "dev": "A"
+        },
+        {
+          "use": "드로우메뉴 열기",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "text": "내정보"
+          }
+        },
+        {
+          "dev": "A",
+          "do": "save",
+          "name": "nick0",
+          "sel": {
+            "class": "EditText",
+            "index": 0,
+            "textMatches": "."
+          },
+          "timeout": 6000
+        }
+      ],
+      "steps": [
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "class": "EditText",
+            "index": 0
+          }
+        },
+        {
+          "dev": "A",
+          "do": "adb",
+          "cmd": "input keyevent 123"
+        },
+        {
+          "dev": "A",
+          "do": "type",
+          "value": "77"
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "text": "중복확인",
+            "class": "Button"
+          }
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "textContains": "사용 가능한 닉네임"
+          },
+          "timeout": 5000
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "text": "저장하기"
+          }
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "text": "확인",
+            "class": "Button"
+          },
+          "timeout": 3000,
+          "optional": true
+        },
+        {
+          "use": "메인으로 돌아가기",
+          "dev": "A"
+        },
+        {
+          "use": "드로우메뉴 열기",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "text": "내정보"
+          }
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "class": "EditText",
+            "index": 0,
+            "textMatches": "^$var.nick0(77)$"
+          },
+          "timeout": 6000
+        }
+      ],
+      "teardown": [
+        {
+          "use": "강제 정리",
+          "dev": "A"
+        },
+        {
+          "use": "드로우메뉴 열기",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "text": "내정보"
+          }
+        },
+        {
+          "if": {
+            "class": "EditText",
+            "index": 0,
+            "textMatches": "^$var.nick0(77)$"
+          },
+          "dev": "A",
+          "timeout": 4000,
+          "then": [
+            {
+              "dev": "A",
+              "do": "tap",
+              "sel": {
+                "class": "EditText",
+                "index": 0
+              }
+            },
+            {
+              "dev": "A",
+              "do": "adb",
+              "cmd": "input keyevent 123 67 67"
+            },
+            {
+              "dev": "A",
+              "do": "tap",
+              "sel": {
+                "text": "중복확인",
+                "class": "Button"
+              }
+            },
+            {
+              "dev": "A",
+              "expect": "visible",
+              "sel": {
+                "textContains": "사용 가능한 닉네임"
+              },
+              "timeout": 5000
+            },
+            {
+              "dev": "A",
+              "do": "tap",
+              "sel": {
+                "text": "저장하기"
+              }
+            },
+            {
+              "dev": "A",
+              "do": "tap",
+              "sel": {
+                "text": "확인",
+                "class": "Button"
+              },
+              "timeout": 3000,
+              "optional": true
+            }
+          ]
+        },
+        {
+          "use": "강제 정리",
+          "dev": "A"
+        }
+      ]
+    },
+    {
+      "variants": [
+        "user"
+      ],
+      "id": "ZRT_FBA_003",
+      "title": "1:1 문의하기",
+      "mode": "semi",
+      "roles": [
+        "A"
+      ],
+      "pre": [
+        {
+          "use": "메인 화면",
+          "dev": "A"
+        },
+        {
+          "use": "고객지원 열기",
+          "dev": "A"
+        }
+      ],
+      "steps": [
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "textContains": "Q&A"
+          }
+        },
+        {
+          "dev": "A",
+          "do": "type",
+          "sel": {
+            "class": "EditText",
+            "index": 0
+          },
+          "value": "QA-test-77030303",
+          "timeout": 4000
+        },
+        {
+          "dev": "A",
+          "do": "type",
+          "sel": {
+            "class": "EditText",
+            "index": 1
+          },
+          "value": "QA-test-77030303"
+        },
+        {
+          "do": "prompt",
+          "message": "제목·내용에 QA 표기(QA-test-77030303)가 들어간 문의 작성 화면입니다.\n문의 유형 등 빈 칸이 있으면 채우고 [등록]을 직접 눌러 주세요. 실제 문의로 접수됩니다. 등록 완료 안내가 보이면 [계속]."
+        },
+        {
+          "use": "강제 정리",
+          "dev": "A"
+        },
+        {
+          "use": "고객지원 열기",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "text": "1:1 문의 내역"
+          }
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "textContains": "QA-test-77030303"
+          },
+          "timeout": 6000
+        }
+      ],
+      "teardown": [
+        {
+          "use": "강제 정리",
+          "dev": "A"
+        }
+      ]
+    },
+    {
+      "variants": [
+        "user"
+      ],
+      "id": "ZRT_FBA_004",
+      "title": "문의 접수 확인 (운영)",
+      "mode": "manual",
+      "roles": [
+        "A"
+      ],
+      "pre": [],
+      "steps": [
+        {
+          "do": "prompt",
+          "message": "담당자: ZRT_FBA_003 에서 등록한 문의(제목 QA-test-77030303)의 슬랙 알림을 확인하고, 어드민 페이지에서 그 문의를 찾아 주세요."
+        },
+        {
+          "do": "ask",
+          "message": "슬랙 알림이 왔고 어드민 페이지에서 문의를 확인할 수 있으면 Pass 입니다."
+        }
+      ],
+      "teardown": []
+    },
+    {
+      "variants": [
+        "user"
+      ],
+      "id": "ZRT_FBA_009",
+      "title": "로그전송",
+      "mode": "semi",
+      "roles": [
+        "A"
+      ],
+      "pre": [
+        {
+          "do": "prompt",
+          "message": "담당자에게 이 기기 계정의 로그전송 기능을 활성화해 달라고 요청해 주세요. 활성화됐으면 [계속]."
+        },
+        {
+          "use": "메인 화면",
+          "dev": "A"
+        }
+      ],
+      "steps": [
+        {
+          "use": "드로우메뉴 열기",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "textMatches": "^로그\\s?전송$"
+          }
+        },
+        {
+          "if": {
+            "textMatches": "^(전송|확인|보내기)$",
+            "class": "Button"
+          },
+          "dev": "A",
+          "timeout": 3000,
+          "then": [
+            {
+              "dev": "A",
+              "do": "tap",
+              "sel": {
+                "textMatches": "^(전송|확인|보내기)$",
+                "class": "Button"
+              }
+            }
+          ]
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "textMatches": "전송.*(완료|되었습니다|했습니다)"
+          },
+          "timeout": 20000
+        },
+        {
+          "do": "ask",
+          "message": "담당자에게 확인해 주세요: 슬랙에 로그전송 알림이 왔고 어드민 페이지에서 이 기기의 로그를 볼 수 있으면 Pass 입니다."
+        }
+      ],
+      "teardown": [
+        {
+          "use": "강제 정리",
+          "dev": "A"
+        }
+      ]
+    },
+    {
+      "variants": [
+        "user"
+      ],
+      "id": "ZRT_FBA_013",
+      "title": "메뉴 구성 (단체용)",
+      "mode": "auto",
+      "roles": [
+        "A"
+      ],
+      "pre": [
+        {
+          "use": "메인 화면",
+          "dev": "A"
+        }
+      ],
+      "steps": [
+        {
+          "use": "드로우메뉴 열기",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "내정보"
+          }
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "textMatches": "^(고객센터|고객지원)$"
+          }
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "설정"
+          }
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "textMatches": "^d+.d+.d+ (d+)$"
+          }
+        },
+        {
+          "if": {
+            "textContains": "관리"
+          },
+          "dev": "A",
+          "timeout": 1500,
+          "then": [
+            {
+              "dev": "A",
+              "do": "skip",
+              "message": "A 계정이 관리 권한이라 일반 사용자 메뉴(관리 항목 없음)를 확인할 수 없습니다"
+            }
+          ]
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "textMatches": "^(고객센터|고객지원)$"
+          }
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "textContains": "Q&A"
+          }
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "도움말"
+          }
+        }
+      ],
+      "teardown": [
+        {
+          "dev": "A",
+          "do": "key",
+          "key": "back"
+        },
+        {
+          "use": "정리",
+          "dev": "A"
+        }
+      ]
+    },
+    {
+      "variants": [
+        "user"
+      ],
+      "id": "ZRT_FBA_015",
+      "title": "1:1문의 바로가기",
+      "mode": "auto",
+      "roles": [
+        "A"
+      ],
+      "pre": [
+        {
+          "use": "메인 화면",
+          "dev": "A"
+        }
+      ],
+      "steps": [
+        {
+          "use": "드로우메뉴 열기",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "textMatches": "^(고객센터|고객지원)$"
+          }
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "textContains": "Q&A"
+          },
+          "timeout": 3000
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "class": "EditText"
+          },
+          "timeout": 5000
+        },
+        {
+          "dev": "A",
+          "expect": "gone",
+          "sel": {
+            "text": "1:1 문의 내역"
+          },
+          "timeout": 1000
+        }
+      ],
+      "teardown": [
+        {
+          "use": "강제 정리",
+          "dev": "A"
+        }
+      ]
+    },
+    {
+      "variants": [
+        "user"
+      ],
+      "id": "ZRT_FCA_002",
+      "title": "1:1 요청 취소",
+      "mode": "auto",
+      "roles": [
+        "A",
+        "B"
+      ],
+      "pre": [
+        {
+          "parallel": [
+            [
+              {
+                "use": "메인 화면",
+                "dev": "A"
+              }
+            ],
+            [
+              {
+                "use": "메인 화면",
+                "dev": "B"
+              },
+              {
+                "use": "상대 닉네임 저장",
+                "dev": "B"
+              }
+            ]
+          ]
+        }
+      ],
+      "steps": [
+        {
+          "use": "1:1 요청 보내기",
+          "dev": "A"
+        },
+        {
+          "dev": "B",
+          "expect": "visible",
+          "sel": {
+            "textContains": "1:1 통화를 요청하였습니다"
+          },
+          "timeout": 8000
+        },
+        {
+          "dev": "A",
+          "do": "key",
+          "key": "back"
+        },
+        {
+          "dev": "B",
+          "expect": "visible",
+          "sel": {
+            "textContains": "무전이 취소되었습니다"
+          },
+          "timeout": 5000
+        },
+        {
+          "dev": "B",
+          "expect": "disappears",
+          "sel": {
+            "textContains": "1:1 통화를 요청하였습니다"
+          },
+          "timeout": 5000
+        }
+      ],
+      "teardown": [
+        {
+          "parallel": [
+            [
+              {
+                "use": "강제 정리",
+                "dev": "A"
+              }
+            ],
+            [
+              {
+                "use": "강제 정리",
+                "dev": "B"
+              }
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "variants": [
+        "user"
+      ],
+      "id": "ZRT_FCA_003",
+      "title": "1:1 송수신",
+      "mode": "semi",
+      "roles": [
+        "A",
+        "B",
+        "C"
+      ],
+      "pre": [
+        {
+          "parallel": [
+            [
+              {
+                "use": "메인 화면",
+                "dev": "A"
+              }
+            ],
+            [
+              {
+                "use": "메인 화면",
+                "dev": "B"
+              },
+              {
+                "use": "상대 닉네임 저장",
+                "dev": "B"
+              }
+            ],
+            [
+              {
+                "use": "메인 화면",
+                "dev": "C"
+              }
+            ]
+          ]
+        },
+        {
+          "use": "1:1 요청 보내기",
+          "dev": "A"
+        },
+        {
+          "dev": "B",
+          "do": "tap",
+          "sel": {
+            "text": "수락",
+            "class": "Button"
+          },
+          "timeout": 8000
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "1:1 무전"
+          },
+          "timeout": 6000
+        },
+        {
+          "dev": "B",
+          "expect": "visible",
+          "sel": {
+            "text": "1:1 무전"
+          },
+          "timeout": 6000
+        }
+      ],
+      "steps": [
+        {
+          "parallel": [
+            [
+              {
+                "do": "prompt",
+                "message": "A 와 B 가 1:1 무전으로 연결됐습니다 (1:1 화면은 PTT 를 눌러도 표시가 바뀌지 않아 자동 판정이 안 됩니다).\nA 에서 PTT 로 5초 말하고, 이어서 B 에서 PTT 로 5초 말해 주세요. 끝나면 [계속]."
+              }
+            ],
+            [
+              {
+                "dev": "C",
+                "expect": "gone",
+                "sel": {
+                  "textMatches": "주행속도\\s\\d+\\s남은시간$"
+                },
+                "timeout": 60000
+              }
+            ]
+          ]
+        },
+        {
+          "do": "ask",
+          "message": "A 의 말이 B 에서, B 의 말이 A 에서 들리고 C 에서는 둘 다 들리지 않았으면 Pass 입니다.\n(C 에 수신 표시가 없었던 것은 자동으로 확인했습니다 — 처음 60초 동안)"
+        }
+      ],
+      "teardown": [
+        {
+          "use": "1:1 끝내기",
+          "dev": "A"
+        },
+        {
+          "parallel": [
+            [
+              {
+                "use": "강제 정리",
+                "dev": "A"
+              }
+            ],
+            [
+              {
+                "use": "강제 정리",
+                "dev": "B"
+              }
+            ],
+            [
+              {
+                "use": "정리",
+                "dev": "C"
+              }
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "variants": [
+        "user"
+      ],
+      "id": "ZRT_FCA_006",
+      "title": "통화 중인 사용자에게 요청",
+      "mode": "semi",
+      "roles": [
+        "A",
+        "B"
+      ],
+      "pre": [
+        {
+          "parallel": [
+            [
+              {
+                "use": "메인 화면",
+                "dev": "A"
+              }
+            ],
+            [
+              {
+                "use": "메인 화면",
+                "dev": "B"
+              },
+              {
+                "use": "상대 닉네임 저장",
+                "dev": "B"
+              }
+            ]
+          ]
+        },
+        {
+          "do": "prompt",
+          "message": "B 기기로 전화를 걸어 B 에서 받아 통화 중 상태로 유지해 주세요. 통화가 연결되면 [계속]."
+        }
+      ],
+      "steps": [
+        {
+          "use": "1:1 요청 보내기",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "textContains": "통화 중인 사용자에게는 1:1무전을 요청할 수 없습니다"
+          },
+          "timeout": 8000
+        },
+        {
+          "dev": "B",
+          "expect": "gone",
+          "sel": {
+            "textContains": "1:1 통화를 요청하였습니다"
+          },
+          "timeout": 2000
+        }
+      ],
+      "teardown": [
+        {
+          "do": "prompt",
+          "message": "B 의 전화를 끊어 주세요. 끊었으면 [계속]."
+        },
+        {
+          "parallel": [
+            [
+              {
+                "use": "강제 정리",
+                "dev": "A"
+              }
+            ],
+            [
+              {
+                "use": "강제 정리",
+                "dev": "B"
+              }
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "variants": [
+        "user"
+      ],
+      "id": "ZRT_FCA_008",
+      "title": "1:1 중 상대방 전화",
+      "mode": "semi",
+      "roles": [
+        "A",
+        "B"
+      ],
+      "pre": [
+        {
+          "parallel": [
+            [
+              {
+                "use": "메인 화면",
+                "dev": "A"
+              }
+            ],
+            [
+              {
+                "use": "메인 화면",
+                "dev": "B"
+              },
+              {
+                "use": "상대 닉네임 저장",
+                "dev": "B"
+              }
+            ]
+          ]
+        },
+        {
+          "use": "1:1 요청 보내기",
+          "dev": "A"
+        },
+        {
+          "dev": "B",
+          "do": "tap",
+          "sel": {
+            "text": "수락",
+            "class": "Button"
+          },
+          "timeout": 8000
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "1:1 무전"
+          },
+          "timeout": 6000
+        }
+      ],
+      "steps": [
+        {
+          "do": "prompt",
+          "message": "A·B 가 1:1 무전 중입니다. B 기기로 전화를 걸어 B 에서 받아 주세요. 통화가 연결되면 [계속]."
+        },
+        {
+          "dev": "A",
+          "expect": "gone",
+          "sel": {
+            "textMatches": "통화\\s?중"
+          },
+          "timeout": 5000
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "1:1 무전"
+          },
+          "timeout": 2000
+        }
+      ],
+      "teardown": [
+        {
+          "do": "prompt",
+          "message": "B 의 전화를 끊어 주세요. 끊었으면 [계속]."
+        },
+        {
+          "use": "1:1 끝내기",
+          "dev": "A"
+        },
+        {
+          "parallel": [
+            [
+              {
+                "use": "강제 정리",
+                "dev": "A"
+              }
+            ],
+            [
+              {
+                "use": "강제 정리",
+                "dev": "B"
+              }
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "variants": [
+        "user"
+      ],
+      "id": "ZRT_FDA_001",
+      "title": "앱 화면 켜 둔 채 받기",
+      "mode": "semi",
+      "roles": [
+        "A"
+      ],
+      "pre": [
+        {
+          "use": "메인 화면",
+          "dev": "A"
+        },
+        {
+          "use": "푸시 알림 켜기",
+          "dev": "A"
+        },
+        {
+          "use": "메인으로 돌아가기",
+          "dev": "A"
+        }
+      ],
+      "steps": [
+        {
+          "do": "prompt",
+          "message": "앱 화면을 켜 둔 상태입니다. [계속]을 누른 뒤 담당자에게 관리자 페이지에서 이 기기(역할 A) 계정으로 \"앱 재시작 요청\"을 보내 달라고 해 주세요. (3분 안에)"
+        },
+        {
+          "dev": "A",
+          "expect": "disappears",
+          "sel": {
+            "text": "눌러서 말하기"
+          },
+          "timeout": 180000
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "눌러서 말하기"
+          },
+          "timeout": 30000
+        },
+        {
+          "dev": "A",
+          "expect": "gone",
+          "sel": {
+            "textMatches": "^(전화번호로 로그인|아이디 로그인)$"
+          },
+          "timeout": 2000
+        },
+        {
+          "dev": "A",
+          "do": "sleep",
+          "ms": 10000
+        },
+        {
+          "dev": "A",
+          "do": "openNotifications"
+        },
+        {
+          "dev": "A",
+          "expect": "gone",
+          "sel": {
+            "textContains": "서버로부터 접속이 끊어졌습니다"
+          },
+          "timeout": 2000
+        },
+        {
+          "dev": "A",
+          "do": "closeNotifications"
+        },
+        {
+          "do": "ask",
+          "message": "앱이 꺼졌다가 처음 화면부터 다시 켜지고 로그인 없이 채널에 접속된 것은 자동으로 확인했습니다.\n재시작 직전에 \"서버로부터 접속이 끊어졌습니다.\" 알림이 잠깐 떴으면 Pass 입니다."
+        }
+      ],
+      "teardown": [
+        {
+          "dev": "A",
+          "do": "closeNotifications",
+          "optional": true
+        },
+        {
+          "use": "강제 정리",
+          "dev": "A"
+        }
+      ]
+    },
+    {
+      "variants": [
+        "user"
+      ],
+      "id": "ZRT_FDA_002",
+      "title": "플로팅 상태에서 받기",
+      "mode": "semi",
+      "roles": [
+        "A"
+      ],
+      "pre": [
+        {
+          "dev": "A",
+          "do": "overlay",
+          "allow": true
+        },
+        {
+          "use": "메인 화면",
+          "dev": "A"
+        },
+        {
+          "use": "푸시 알림 켜기",
+          "dev": "A"
+        },
+        {
+          "use": "메인으로 돌아가기",
+          "dev": "A"
+        },
+        {
+          "use": "채널명 저장",
+          "dev": "A"
+        },
+        {
+          "use": "플로팅 띄우기",
+          "dev": "A"
+        }
+      ],
+      "steps": [
+        {
+          "do": "prompt",
+          "message": "홈 화면에 플로팅을 띄웠습니다. [계속]을 누르고 15초쯤 지난 뒤 담당자에게 관리자 페이지에서 이 기기(역할 A) 계정으로 \"앱 재시작 요청\"을 보내 달라고 해 주세요. (3분 안에)"
+        },
+        {
+          "dev": "A",
+          "expect": "activity",
+          "contains": "zerotalk",
+          "timeout": 180000
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "눌러서 말하기"
+          },
+          "timeout": 30000
+        },
+        {
+          "dev": "A",
+          "expect": "gone",
+          "sel": {
+            "textMatches": "^(전화번호로 로그인|아이디 로그인)$"
+          },
+          "timeout": 2000
+        }
+      ],
+      "teardown": [
+        {
+          "dev": "A",
+          "do": "closeNotifications",
+          "optional": true
+        },
+        {
+          "use": "강제 정리",
+          "dev": "A"
+        }
+      ]
+    },
+    {
+      "variants": [
+        "user"
+      ],
+      "id": "ZRT_FDA_003",
+      "title": "\"다른 앱 위에 표시\" 허용 안 함",
+      "mode": "semi",
+      "roles": [
+        "A"
+      ],
+      "pre": [
+        {
+          "use": "메인 화면",
+          "dev": "A"
+        },
+        {
+          "use": "푸시 알림 켜기",
+          "dev": "A"
+        },
+        {
+          "use": "메인으로 돌아가기",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "overlay",
+          "allow": false
+        }
+      ],
+      "steps": [
+        {
+          "dev": "A",
+          "do": "key",
+          "key": "home"
+        },
+        {
+          "dev": "A",
+          "expect": "activity",
+          "contains": "launcher",
+          "timeout": 5000
+        },
+        {
+          "do": "prompt",
+          "message": "앱을 홈 버튼으로 내렸습니다 (\"다른 앱 위에 표시\" 끔). [계속]을 누르고 15초쯤 지난 뒤 담당자에게 관리자 페이지에서 이 기기(역할 A) 계정으로 \"앱 재시작 요청\"을 보내 달라고 해 주세요. (3분 안에)"
+        },
+        {
+          "dev": "A",
+          "expect": "appNotRunning",
+          "timeout": 180000
+        },
+        {
+          "dev": "A",
+          "expect": "activity",
+          "contains": "launcher",
+          "timeout": 2000
+        },
+        {
+          "dev": "A",
+          "do": "openNotifications"
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "textContains": "서버로부터 접속이 끊어졌습니다"
+          },
+          "timeout": 8000
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "textContains": "서버로부터 접속이 끊어졌습니다"
+          }
+        },
+        {
+          "dev": "A",
+          "expect": "activity",
+          "contains": "zerotalk",
+          "timeout": 10000
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "눌러서 말하기"
+          },
+          "timeout": 30000
+        },
+        {
+          "dev": "A",
+          "do": "openNotifications"
+        },
+        {
+          "dev": "A",
+          "expect": "gone",
+          "sel": {
+            "textContains": "서버로부터 접속이 끊어졌습니다"
+          },
+          "timeout": 2000
+        },
+        {
+          "dev": "A",
+          "do": "closeNotifications"
+        }
+      ],
+      "teardown": [
+        {
+          "dev": "A",
+          "do": "closeNotifications",
+          "optional": true
+        },
+        {
+          "dev": "A",
+          "do": "overlay",
+          "allow": true
+        },
+        {
+          "use": "강제 정리",
+          "dev": "A"
+        }
+      ]
+    },
+    {
+      "variants": [
+        "user"
+      ],
+      "id": "ZRT_FDA_004",
+      "title": "화면 꺼진(잠금) 상태에서 받기",
+      "mode": "semi",
+      "roles": [
+        "A"
+      ],
+      "pre": [
+        {
+          "dev": "A",
+          "do": "overlay",
+          "allow": true
+        },
+        {
+          "use": "메인 화면",
+          "dev": "A"
+        },
+        {
+          "use": "푸시 알림 켜기",
+          "dev": "A"
+        },
+        {
+          "use": "메인으로 돌아가기",
+          "dev": "A"
+        },
+        {
+          "use": "채널명 저장",
+          "dev": "A"
+        },
+        {
+          "use": "플로팅 띄우기",
+          "dev": "A"
+        }
+      ],
+      "steps": [
+        {
+          "dev": "A",
+          "do": "screenOff"
+        },
+        {
+          "do": "prompt",
+          "message": "플로팅을 띄운 채 화면을 껐습니다. 담당자에게 관리자 페이지에서 이 기기(역할 A) 계정으로 \"앱 재시작 요청\"을 보내 달라고 해 주세요.\n보냈으면 [계속] (화면은 켜지 마세요)."
+        },
+        {
+          "dev": "A",
+          "do": "sleep",
+          "ms": 10000
+        },
+        {
+          "dev": "A",
+          "do": "screenOn"
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "textContains": "서버로부터 접속이 끊어졌습니다"
+          },
+          "timeout": 10000
+        },
+        {
+          "dev": "A",
+          "do": "swipe",
+          "from": [
+            0.5,
+            0.9
+          ],
+          "to": [
+            0.5,
+            0.3
+          ],
+          "ms": 300
+        },
+        {
+          "do": "prompt",
+          "message": "잠금 화면의 재시작 알림은 자동으로 확인했습니다. 잠금이 아직 풀리지 않았으면 직접 풀고(비밀번호 등) [계속]."
+        },
+        {
+          "dev": "A",
+          "expect": "activity",
+          "contains": "zerotalk",
+          "timeout": 30000
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "눌러서 말하기"
+          },
+          "timeout": 30000
+        },
+        {
+          "dev": "A",
+          "expect": "gone",
+          "sel": {
+            "textMatches": "^(전화번호로 로그인|아이디 로그인)$"
+          },
+          "timeout": 2000
+        }
+      ],
+      "teardown": [
+        {
+          "dev": "A",
+          "do": "screenOn"
+        },
+        {
+          "dev": "A",
+          "do": "closeNotifications",
+          "optional": true
+        },
+        {
+          "use": "강제 정리",
+          "dev": "A"
+        }
+      ]
+    },
+    {
+      "variants": [
+        "user"
+      ],
+      "id": "ZRT_FDA_005",
+      "title": "앱 완전 종료 상태에서 받기",
+      "mode": "semi",
+      "roles": [
+        "A"
+      ],
+      "pre": [
+        {
+          "use": "메인 화면",
+          "dev": "A"
+        },
+        {
+          "use": "푸시 알림 켜기",
+          "dev": "A"
+        },
+        {
+          "use": "메인으로 돌아가기",
+          "dev": "A"
+        }
+      ],
+      "steps": [
+        {
+          "dev": "A",
+          "do": "key",
+          "key": "back"
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "text": "앱 완전 종료",
+            "class": "Button"
+          },
+          "timeout": 3000
+        },
+        {
+          "dev": "A",
+          "expect": "appNotRunning",
+          "timeout": 8000
+        },
+        {
+          "dev": "A",
+          "do": "sleep",
+          "ms": 60000
+        },
+        {
+          "do": "prompt",
+          "message": "앱을 [앱 완전 종료]로 끈 지 1분이 지났습니다. 담당자에게 관리자 페이지에서 이 기기(역할 A) 계정으로 \"앱 재시작 요청\"을 보내 달라고 해 주세요.\n보냈으면 [계속] — 30초 동안 앱이 켜지지 않는지 봅니다."
+        },
+        {
+          "dev": "A",
+          "do": "sleep",
+          "ms": 30000
+        },
+        {
+          "dev": "A",
+          "expect": "appNotRunning",
+          "timeout": 1000
+        },
+        {
+          "dev": "A",
+          "do": "openNotifications"
+        },
+        {
+          "dev": "A",
+          "expect": "gone",
+          "sel": {
+            "textContains": "서버로부터 접속이 끊어졌습니다"
+          },
+          "timeout": 2000
+        },
+        {
+          "dev": "A",
+          "do": "closeNotifications"
+        },
+        {
+          "use": "메인 화면",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "expect": "gone",
+          "sel": {
+            "textMatches": "^(전화번호로 로그인|아이디 로그인)$"
+          },
+          "timeout": 2000
+        }
+      ],
+      "teardown": [
+        {
+          "dev": "A",
+          "do": "closeNotifications",
+          "optional": true
+        },
+        {
+          "use": "메인 화면",
+          "dev": "A"
+        }
+      ]
+    },
+    {
+      "variants": [
+        "user"
+      ],
+      "id": "ZRT_FDA_006",
+      "title": "앱 푸시 알림 끈 상태",
+      "mode": "semi",
+      "roles": [
+        "A"
+      ],
+      "pre": [
+        {
+          "use": "메인 화면",
+          "dev": "A"
+        },
+        {
+          "use": "푸시 알림 끄기",
+          "dev": "A"
+        },
+        {
+          "use": "메인으로 돌아가기",
+          "dev": "A"
+        }
+      ],
+      "steps": [
+        {
+          "do": "prompt",
+          "message": "앱 설정의 푸시 알림을 껐습니다. [계속]을 누른 뒤 담당자에게 관리자 페이지에서 이 기기(역할 A) 계정으로 \"앱 재시작 요청\"을 보내 달라고 해 주세요. (3분 안에)"
+        },
+        {
+          "dev": "A",
+          "expect": "disappears",
+          "sel": {
+            "text": "눌러서 말하기"
+          },
+          "timeout": 180000
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "눌러서 말하기"
+          },
+          "timeout": 30000
+        },
+        {
+          "dev": "A",
+          "do": "openNotifications"
+        },
+        {
+          "dev": "A",
+          "expect": "gone",
+          "sel": {
+            "textContains": "서버로부터 접속이 끊어졌습니다"
+          },
+          "timeout": 2000
+        },
+        {
+          "dev": "A",
+          "do": "closeNotifications"
+        }
+      ],
+      "teardown": [
+        {
+          "dev": "A",
+          "do": "closeNotifications",
+          "optional": true
+        },
+        {
+          "use": "강제 정리",
+          "dev": "A"
+        },
+        {
+          "use": "푸시 알림 켜기",
+          "dev": "A"
+        },
+        {
+          "use": "강제 정리",
+          "dev": "A"
+        }
+      ]
+    },
+    {
+      "variants": [
+        "user"
+      ],
+      "id": "ZRT_FDA_007",
+      "title": "휴대폰 알림 권한 끈 상태",
+      "mode": "semi",
+      "roles": [
+        "A"
+      ],
+      "pre": [
+        {
+          "use": "메인 화면",
+          "dev": "A"
+        },
+        {
+          "use": "푸시 알림 켜기",
+          "dev": "A"
+        },
+        {
+          "use": "메인으로 돌아가기",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "permission",
+          "perm": "android.permission.POST_NOTIFICATIONS",
+          "grant": false
+        },
+        {
+          "use": "강제 정리",
+          "dev": "A"
+        }
+      ],
+      "steps": [
+        {
+          "do": "prompt",
+          "message": "휴대폰의 제로톡 알림 권한을 껐습니다. [계속]을 누른 뒤 담당자에게 관리자 페이지에서 이 기기(역할 A) 계정으로 \"앱 재시작 요청\"을 보내 달라고 해 주세요. (3분 안에)"
+        },
+        {
+          "dev": "A",
+          "expect": "disappears",
+          "sel": {
+            "text": "눌러서 말하기"
+          },
+          "timeout": 180000
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "눌러서 말하기"
+          },
+          "timeout": 30000
+        },
+        {
+          "dev": "A",
+          "do": "openNotifications"
+        },
+        {
+          "dev": "A",
+          "expect": "gone",
+          "sel": {
+            "textContains": "서버로부터 접속이 끊어졌습니다"
+          },
+          "timeout": 2000
+        },
+        {
+          "dev": "A",
+          "do": "closeNotifications"
+        }
+      ],
+      "teardown": [
+        {
+          "dev": "A",
+          "do": "closeNotifications",
+          "optional": true
+        },
+        {
+          "dev": "A",
+          "do": "permission",
+          "perm": "android.permission.POST_NOTIFICATIONS",
+          "grant": true
+        },
+        {
+          "use": "강제 정리",
+          "dev": "A"
+        }
+      ]
+    },
+    {
+      "variants": [
+        "user"
+      ],
+      "id": "ZRT_FDA_008",
+      "title": "로그아웃 상태",
+      "mode": "semi",
+      "roles": [
+        "A"
+      ],
+      "pre": [
+        {
+          "use": "메인 화면",
+          "dev": "A"
+        },
+        {
+          "do": "prompt",
+          "message": "이 기기(역할 A)에서 앱의 [로그아웃]을 직접 눌러 로그인 화면으로 가 주세요. 로그인 화면이 보이면 [계속]."
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "textMatches": "^(전화번호로 로그인|아이디 로그인)$"
+          },
+          "timeout": 10000
+        }
+      ],
+      "steps": [
+        {
+          "do": "prompt",
+          "message": "로그인 화면입니다. [계속]을 누른 뒤 바로 담당자에게 관리자 페이지에서 이 기기(역할 A) 계정으로 \"앱 재시작 요청\"을 보내 달라고 해 주세요. 20초 동안 변화가 없는지 봅니다."
+        },
+        {
+          "dev": "A",
+          "do": "sleep",
+          "ms": 20000
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "textMatches": "^(전화번호로 로그인|아이디 로그인)$"
+          },
+          "timeout": 2000
+        },
+        {
+          "dev": "A",
+          "expect": "appRunning"
+        },
+        {
+          "dev": "A",
+          "do": "openNotifications"
+        },
+        {
+          "dev": "A",
+          "expect": "gone",
+          "sel": {
+            "textContains": "서버로부터 접속이 끊어졌습니다"
+          },
+          "timeout": 2000
+        },
+        {
+          "dev": "A",
+          "do": "closeNotifications"
+        }
+      ],
+      "teardown": [
+        {
+          "dev": "A",
+          "do": "closeNotifications",
+          "optional": true
+        },
+        {
+          "use": "메인 화면",
+          "dev": "A"
+        }
+      ]
+    },
+    {
+      "variants": [
+        "user"
+      ],
+      "id": "ZRT_FDA_009",
+      "title": "영어 환경 알림 문구",
+      "mode": "semi",
+      "roles": [
+        "A"
+      ],
+      "pre": [
+        {
+          "use": "메인 화면",
+          "dev": "A"
+        },
+        {
+          "use": "푸시 알림 켜기",
+          "dev": "A"
+        },
+        {
+          "use": "메인으로 돌아가기",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "overlay",
+          "allow": false
+        },
+        {
+          "dev": "A",
+          "do": "key",
+          "key": "home"
+        },
+        {
+          "do": "prompt",
+          "message": "휴대폰 설정에서 언어를 English 로 바꾼 뒤 홈 화면으로 돌아와 주세요 (제로톡은 열지 마세요). 바꿨으면 [계속]."
+        }
+      ],
+      "steps": [
+        {
+          "do": "prompt",
+          "message": "[계속]을 누르고 15초쯤 지난 뒤 담당자에게 관리자 페이지에서 이 기기(역할 A) 계정으로 \"앱 재시작 요청\"을 보내 달라고 해 주세요. (3분 안에)"
+        },
+        {
+          "dev": "A",
+          "expect": "appNotRunning",
+          "timeout": 180000
+        },
+        {
+          "dev": "A",
+          "do": "openNotifications"
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "textContains": "Disconnected from the server."
+          },
+          "timeout": 8000
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "textContains": "(Tap to open the app.)"
+          },
+          "timeout": 2000
+        },
+        {
+          "dev": "A",
+          "do": "closeNotifications"
+        }
+      ],
+      "teardown": [
+        {
+          "dev": "A",
+          "do": "closeNotifications",
+          "optional": true
+        },
+        {
+          "do": "prompt",
+          "message": "휴대폰 언어를 한국어로 되돌려 주세요. 되돌렸으면 [계속]."
+        },
+        {
+          "dev": "A",
+          "do": "overlay",
+          "allow": true
+        },
+        {
+          "use": "강제 정리",
+          "dev": "A"
+        }
+      ]
+    },
+    {
+      "variants": [
+        "user"
+      ],
+      "id": "ZRT_GAA_002",
+      "title": "PTT 볼륨 (물리버튼)",
+      "mode": "semi",
+      "roles": [
+        "A",
+        "B"
+      ],
+      "pre": [
+        {
+          "parallel": [
+            [
+              {
+                "use": "메인 화면",
+                "dev": "A"
+              }
+            ],
+            [
+              {
+                "use": "메인 화면",
+                "dev": "B"
+              }
+            ]
+          ]
+        },
+        {
+          "use": "설정 열기",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "scrollTo",
+          "sel": {
+            "textContains": "PTT 볼륨"
+          }
+        },
+        {
+          "dev": "A",
+          "do": "save",
+          "name": "pttvol",
+          "sel": {
+            "textMatches": "^PTT 볼륨\\s"
+          },
+          "match": "^PTT 볼륨\\s(.+)$"
+        },
+        {
+          "use": "메인으로 돌아가기",
+          "dev": "A"
+        }
+      ],
+      "steps": [
+        {
+          "use": "설정 열기",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "scrollTo",
+          "sel": {
+            "textContains": "PTT 볼륨"
+          }
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "textContains": "PTT 볼륨",
+            "at": [
+              0.8,
+              0.5
+            ]
+          }
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "textMatches": "^\\+,\\s?-\\s?버튼 모두$",
+            "class": "Button"
+          },
+          "timeout": 3000
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "textMatches": "^PTT 볼륨\\s\\+,\\s?-\\s?버튼 모두$"
+          },
+          "timeout": 3000
+        },
+        {
+          "use": "메인으로 돌아가기",
+          "dev": "A"
+        },
+        {
+          "parallel": [
+            [
+              {
+                "do": "prompt",
+                "message": "A 의 PTT 볼륨을 \"+,-버튼 모두\"로 바꿨습니다. A 메인 화면에서 볼륨 버튼으로 3초쯤 송신해 주세요 (토글이면 다시 눌러 종료). 끝나면 [계속]."
+              }
+            ],
+            [
+              {
+                "dev": "B",
+                "expect": "visible",
+                "sel": {
+                  "textMatches": "주행속도\\s\\d+\\s남은시간$"
+                },
+                "timeout": 120000
+              }
+            ]
+          ]
+        },
+        {
+          "use": "대기 상태",
+          "dev": "B"
+        },
+        {
+          "dev": "A",
+          "do": "screenOff"
+        },
+        {
+          "dev": "A",
+          "do": "screenOn"
+        },
+        {
+          "parallel": [
+            [
+              {
+                "do": "prompt",
+                "message": "A 를 잠금 화면 상태로 만들었습니다. 잠금을 풀지 말고 볼륨 버튼으로 3초쯤 송신해 주세요. 끝나면 잠금을 풀고 [계속]."
+              }
+            ],
+            [
+              {
+                "dev": "B",
+                "expect": "visible",
+                "sel": {
+                  "textMatches": "주행속도\\s\\d+\\s남은시간$"
+                },
+                "timeout": 120000
+              }
+            ]
+          ]
+        },
+        {
+          "use": "대기 상태",
+          "dev": "B"
+        }
+      ],
+      "teardown": [
+        {
+          "dev": "A",
+          "do": "screenOn"
+        },
+        {
+          "use": "강제 정리",
+          "dev": "A"
+        },
+        {
+          "use": "설정 열기",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "scrollTo",
+          "sel": {
+            "textContains": "PTT 볼륨"
+          }
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "textContains": "PTT 볼륨",
+            "at": [
+              0.8,
+              0.5
+            ]
+          }
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "text": "$var.pttvol",
+            "class": "Button"
+          },
+          "timeout": 3000,
+          "optional": true
+        },
+        {
+          "use": "강제 정리",
+          "dev": "A"
+        }
+      ]
+    },
+    {
+      "variants": [
+        "user"
+      ],
+      "id": "ZRT_GAA_003",
+      "title": "볼륨 버튼 종류 변경",
+      "mode": "semi",
+      "roles": [
+        "A",
+        "B"
+      ],
+      "pre": [
+        {
+          "parallel": [
+            [
+              {
+                "use": "메인 화면",
+                "dev": "A"
+              }
+            ],
+            [
+              {
+                "use": "메인 화면",
+                "dev": "B"
+              }
+            ]
+          ]
+        },
+        {
+          "use": "설정 열기",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "scrollTo",
+          "sel": {
+            "textContains": "PTT 볼륨"
+          }
+        },
+        {
+          "dev": "A",
+          "do": "save",
+          "name": "pttvol",
+          "sel": {
+            "textMatches": "^PTT 볼륨\\s"
+          },
+          "match": "^PTT 볼륨\\s(.+)$"
+        },
+        {
+          "use": "메인으로 돌아가기",
+          "dev": "A"
+        }
+      ],
+      "steps": [
+        {
+          "use": "설정 열기",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "scrollTo",
+          "sel": {
+            "textContains": "PTT 볼륨"
+          }
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "textContains": "PTT 볼륨",
+            "at": [
+              0.8,
+              0.5
+            ]
+          }
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "textMatches": "^-\\s?버튼$",
+            "class": "Button"
+          },
+          "timeout": 3000
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "textMatches": "^PTT 볼륨\\s-\\s?버튼$"
+          },
+          "timeout": 3000
+        },
+        {
+          "use": "메인으로 돌아가기",
+          "dev": "A"
+        },
+        {
+          "parallel": [
+            [
+              {
+                "do": "prompt",
+                "message": "PTT 볼륨 \"-버튼\" 입니다. A 에서 볼륨 - 버튼으로 송신해 보고(B 수신은 자동 확인), 이어서 + 버튼도 눌러 보세요. 끝나면 [계속]."
+              }
+            ],
+            [
+              {
+                "dev": "B",
+                "expect": "visible",
+                "sel": {
+                  "textMatches": "주행속도\\s\\d+\\s남은시간$"
+                },
+                "timeout": 120000
+              }
+            ]
+          ]
+        },
+        {
+          "use": "대기 상태",
+          "dev": "B"
+        },
+        {
+          "use": "설정 열기",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "scrollTo",
+          "sel": {
+            "textContains": "PTT 볼륨"
+          }
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "textContains": "PTT 볼륨",
+            "at": [
+              0.8,
+              0.5
+            ]
+          }
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "textMatches": "^\\+,\\s?-\\s?버튼 모두$",
+            "class": "Button"
+          },
+          "timeout": 3000
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "textMatches": "^PTT 볼륨\\s\\+,\\s?-\\s?버튼 모두$"
+          },
+          "timeout": 3000
+        },
+        {
+          "use": "메인으로 돌아가기",
+          "dev": "A"
+        },
+        {
+          "parallel": [
+            [
+              {
+                "do": "prompt",
+                "message": "PTT 볼륨 \"+,-버튼 모두\" 입니다. A 에서 + 버튼, - 버튼으로 각각 송신해 보세요. 끝나면 [계속]."
+              }
+            ],
+            [
+              {
+                "dev": "B",
+                "expect": "visible",
+                "sel": {
+                  "textMatches": "주행속도\\s\\d+\\s남은시간$"
+                },
+                "timeout": 120000
+              }
+            ]
+          ]
+        },
+        {
+          "use": "대기 상태",
+          "dev": "B"
+        },
+        {
+          "use": "설정 열기",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "scrollTo",
+          "sel": {
+            "textContains": "PTT 볼륨"
+          }
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "textContains": "PTT 볼륨",
+            "at": [
+              0.8,
+              0.5
+            ]
+          }
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "textMatches": "^미사용$",
+            "class": "Button"
+          },
+          "timeout": 3000
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "textMatches": "^PTT 볼륨\\s미사용$"
+          },
+          "timeout": 3000
+        },
+        {
+          "use": "메인으로 돌아가기",
+          "dev": "A"
+        },
+        {
+          "parallel": [
+            [
+              {
+                "do": "prompt",
+                "message": "PTT 볼륨 \"미사용\" 입니다. A 에서 + / - 버튼을 몇 번 눌러 보세요 (20초 동안 B 에 수신 표시가 없는지 자동 확인). 끝나면 [계속]."
+              }
+            ],
+            [
+              {
+                "dev": "B",
+                "expect": "gone",
+                "sel": {
+                  "textMatches": "주행속도\\s\\d+\\s남은시간$"
+                },
+                "timeout": 20000
+              }
+            ]
+          ]
+        },
+        {
+          "do": "ask",
+          "message": "\"-버튼\" 일 때 + 버튼은 송신하지 않고 소리 크기만 바뀌었고, \"미사용\" 일 때 볼륨 버튼이 소리 크기만 바꿨으면 Pass 입니다.\n(선택한 버튼으로 송신되는 것과 \"미사용\" 에서 B 수신이 없는 것은 자동으로 확인했습니다)"
+        }
+      ],
+      "teardown": [
+        {
+          "use": "강제 정리",
+          "dev": "A"
+        },
+        {
+          "use": "설정 열기",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "scrollTo",
+          "sel": {
+            "textContains": "PTT 볼륨"
+          }
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "textContains": "PTT 볼륨",
+            "at": [
+              0.8,
+              0.5
+            ]
+          }
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "text": "$var.pttvol",
+            "class": "Button"
+          },
+          "timeout": 3000,
+          "optional": true
+        },
+        {
+          "use": "강제 정리",
+          "dev": "A"
+        }
+      ]
+    },
+    {
+      "variants": [
+        "user"
+      ],
+      "id": "ZRT_GBA_001",
+      "title": "잡음 제거",
+      "mode": "semi",
+      "roles": [
+        "A",
+        "B"
+      ],
+      "pre": [
+        {
+          "parallel": [
+            [
+              {
+                "use": "메인 화면",
+                "dev": "A"
+              }
+            ],
+            [
+              {
+                "use": "메인 화면",
+                "dev": "B"
+              }
+            ]
+          ]
+        },
+        {
+          "use": "설정 열기",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "scrollTo",
+          "sel": {
+            "textContains": "잡음 제거",
+            "class": "Switch"
+          }
+        },
+        {
+          "if": {
+            "textContains": "잡음 제거",
+            "class": "Switch",
+            "checked": true
+          },
+          "dev": "A",
+          "timeout": 500,
+          "then": [
+            {
+              "dev": "A",
+              "do": "save",
+              "name": "nrOn",
+              "sel": {
+                "textContains": "잡음 제거",
+                "class": "Switch",
+                "checked": true
+              }
+            }
+          ]
+        },
+        {
+          "use": "메인으로 돌아가기",
+          "dev": "A"
+        }
+      ],
+      "steps": [
+        {
+          "use": "설정 열기",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "scrollTo",
+          "sel": {
+            "textContains": "잡음 제거",
+            "class": "Switch"
+          }
+        },
+        {
+          "if": {
+            "textContains": "잡음 제거",
+            "class": "Switch",
+            "checked": true
+          },
+          "dev": "A",
+          "timeout": 500,
+          "then": [
+            {
+              "dev": "A",
+              "do": "tap",
+              "sel": {
+                "textContains": "잡음 제거",
+                "class": "Switch",
+                "at": [
+                  0.9,
+                  0.5
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "textContains": "잡음 제거",
+            "class": "Switch",
+            "checked": false
+          },
+          "timeout": 3000
+        },
+        {
+          "use": "메인으로 돌아가기",
+          "dev": "A"
+        },
+        {
+          "use": "송신 시작",
+          "dev": "A"
+        },
+        {
+          "use": "수신 중",
+          "dev": "B"
+        },
+        {
+          "dev": "A",
+          "do": "sleep",
+          "ms": 4000
+        },
+        {
+          "use": "송신 종료",
+          "dev": "A"
+        },
+        {
+          "use": "대기 상태",
+          "dev": "B"
+        },
+        {
+          "use": "설정 열기",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "scrollTo",
+          "sel": {
+            "textContains": "잡음 제거",
+            "class": "Switch"
+          }
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "textContains": "잡음 제거",
+            "class": "Switch",
+            "at": [
+              0.9,
+              0.5
+            ]
+          }
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "textContains": "잡음 제거",
+            "class": "Switch",
+            "checked": true
+          },
+          "timeout": 3000
+        },
+        {
+          "use": "메인으로 돌아가기",
+          "dev": "A"
+        },
+        {
+          "use": "송신 시작",
+          "dev": "A"
+        },
+        {
+          "use": "수신 중",
+          "dev": "B"
+        },
+        {
+          "dev": "A",
+          "do": "sleep",
+          "ms": 4000
+        },
+        {
+          "use": "송신 종료",
+          "dev": "A"
+        },
+        {
+          "use": "대기 상태",
+          "dev": "B"
+        },
+        {
+          "do": "ask",
+          "message": "A 가 잡음 제거를 끈 채 4초, 켠 뒤 4초 송신했습니다 (두 번 모두 B 수신 표시는 자동 확인).\n잡음 제거를 켠 뒤에도 B 에서 소리가 정상으로 들렸으면 Pass 입니다 (전후 소리 비교)."
+        }
+      ],
+      "teardown": [
+        {
+          "use": "강제 정리",
+          "dev": "A"
+        },
+        {
+          "ifNoVar": "nrOn",
+          "then": [
+            {
+              "use": "설정 열기",
+              "dev": "A"
+            },
+            {
+              "dev": "A",
+              "do": "scrollTo",
+              "sel": {
+                "textContains": "잡음 제거",
+                "class": "Switch"
+              }
+            },
+            {
+              "if": {
+                "textContains": "잡음 제거",
+                "class": "Switch",
+                "checked": true
+              },
+              "dev": "A",
+              "timeout": 500,
+              "then": [
+                {
+                  "dev": "A",
+                  "do": "tap",
+                  "sel": {
+                    "textContains": "잡음 제거",
+                    "class": "Switch",
+                    "at": [
+                      0.9,
+                      0.5
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "use": "강제 정리",
+          "dev": "A"
+        }
+      ]
+    },
+    {
+      "variants": [
+        "user"
+      ],
+      "id": "ZRT_GCA_001",
+      "title": "시작모드",
+      "mode": "manual",
+      "roles": [
+        "A"
+      ],
+      "pre": [],
+      "steps": [
+        {
+          "do": "skip",
+          "message": "시작 모드를 플로팅모드로 바꾸면 재실행 때 앱이 플로팅으로 떠서 자동으로 원래 모드로 되돌릴 수 없습니다. 사람이 설정에서 모드를 바꿔 재실행해 보고 원래대로 되돌리세요 (기본모드는 회사 설정값이라 테스트 제외)",
+          "dev": "A"
+        }
+      ],
+      "teardown": []
+    },
+    {
+      "variants": [
+        "user"
+      ],
+      "id": "ZRT_GDA_001",
+      "title": "지도모드",
+      "mode": "semi",
+      "roles": [
+        "A",
+        "B"
+      ],
+      "pre": [
+        {
+          "parallel": [
+            [
+              {
+                "use": "메인 화면",
+                "dev": "A"
+              }
+            ],
+            [
+              {
+                "use": "메인 화면",
+                "dev": "B"
+              }
+            ]
+          ]
+        },
+        {
+          "dev": "A",
+          "do": "permission",
+          "perm": "android.permission.ACCESS_FINE_LOCATION",
+          "grant": true
+        },
+        {
+          "use": "설정 열기",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "scrollTo",
+          "sel": {
+            "textMatches": "^지도\\s?모드"
+          }
+        },
+        {
+          "dev": "A",
+          "do": "save",
+          "name": "mapMode",
+          "sel": {
+            "textMatches": "^지도\\s?모드\\s"
+          },
+          "match": "^지도\\s?모드\\s(.+)$"
+        },
+        {
+          "use": "메인으로 돌아가기",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "text": "지도"
+          }
+        },
+        {
+          "dev": "A",
+          "do": "sleep",
+          "ms": 3000
+        },
+        {
+          "do": "prompt",
+          "message": "지금 지도모드에서 B 가 지도에 어떻게 표시되는지 봐 두세요. 다 봤으면 [계속]."
+        },
+        {
+          "dev": "A",
+          "do": "key",
+          "key": "back"
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "눌러서 말하기"
+          },
+          "timeout": 5000
+        }
+      ],
+      "steps": [
+        {
+          "use": "설정 열기",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "scrollTo",
+          "sel": {
+            "textMatches": "^지도\\s?모드"
+          }
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "textMatches": "^지도\\s?모드",
+            "at": [
+              0.8,
+              0.5
+            ]
+          }
+        },
+        {
+          "do": "prompt",
+          "message": "지도모드 선택 창입니다. 지금과 다른 항목을 골라 주세요. 골랐으면 [계속]."
+        },
+        {
+          "use": "메인으로 돌아가기",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "text": "지도"
+          }
+        },
+        {
+          "dev": "A",
+          "do": "sleep",
+          "ms": 3000
+        },
+        {
+          "do": "ask",
+          "message": "지도 화면에서 B 의 표시 정보가 방금 고른 지도모드 항목에 맞게 바뀌었으면 Pass 입니다."
+        }
+      ],
+      "teardown": [
+        {
+          "dev": "A",
+          "do": "key",
+          "key": "back"
+        },
+        {
+          "use": "강제 정리",
+          "dev": "A"
+        },
+        {
+          "use": "설정 열기",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "scrollTo",
+          "sel": {
+            "textMatches": "^지도\\s?모드"
+          }
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "textMatches": "^지도\\s?모드",
+            "at": [
+              0.8,
+              0.5
+            ]
+          }
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "text": "$var.mapMode",
+            "class": "Button"
+          },
+          "timeout": 3000,
+          "optional": true
+        },
+        {
+          "use": "강제 정리",
+          "dev": "A"
+        }
+      ]
+    },
+    {
+      "variants": [
+        "user"
+      ],
+      "id": "ZRT_GFA_001",
+      "title": "진동 ON + 푸시 일부 허용",
+      "mode": "semi",
+      "roles": [
+        "A",
+        "B"
+      ],
+      "pre": [
+        {
+          "parallel": [
+            [
+              {
+                "use": "메인 화면",
+                "dev": "A"
+              }
+            ],
+            [
+              {
+                "use": "메인 화면",
+                "dev": "B"
+              }
+            ]
+          ]
+        }
+      ],
+      "steps": [
+        {
+          "use": "알림 기본값으로",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "scrollTo",
+          "sel": {
+            "text": "진동",
+            "class": "Switch"
+          },
+          "direction": "up",
+          "maxSwipes": 5,
+          "optional": true
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "text": "진동",
+            "class": "Switch",
+            "at": [
+              0.9,
+              0.5
+            ]
+          }
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "진동",
+            "class": "Switch",
+            "checked": true
+          },
+          "timeout": 3000
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "text": "이미지 메시지",
+            "class": "Switch",
+            "at": [
+              0.9,
+              0.5
+            ]
+          }
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "이미지 메시지",
+            "class": "Switch",
+            "checked": false
+          },
+          "timeout": 3000
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "텍스트 메시지",
+            "class": "Switch",
+            "checked": true
+          }
+        },
+        {
+          "use": "메인으로 돌아가기",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "key",
+          "key": "home"
+        },
+        {
+          "use": "메시지 보내기 준비",
+          "dev": "B"
+        },
+        {
+          "dev": "B",
+          "do": "type",
+          "value": "77060101"
+        },
+        {
+          "use": "메시지 보내기 누름",
+          "dev": "B"
+        },
+        {
+          "dev": "A",
+          "do": "openNotifications"
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "textContains": "77060101"
+          },
+          "timeout": 10000
+        },
+        {
+          "dev": "A",
+          "do": "closeNotifications"
+        },
+        {
+          "do": "ask",
+          "message": "A 의 알림 설정: 진동 켬 · 이미지 메시지만 끔. B 가 텍스트 메시지(77060101)를 보냈고 A 알림은 자동으로 확인했습니다.\n메시지가 왔을 때 A 가 진동했으면 Pass 입니다."
+        }
+      ],
+      "teardown": [
+        {
+          "dev": "A",
+          "do": "closeNotifications",
+          "optional": true
+        },
+        {
+          "use": "강제 정리",
+          "dev": "A"
+        },
+        {
+          "use": "알림 기본값으로",
+          "dev": "A"
+        },
+        {
+          "parallel": [
+            [
+              {
+                "use": "강제 정리",
+                "dev": "A"
+              }
+            ],
+            [
+              {
+                "use": "강제 정리",
+                "dev": "B"
+              }
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "variants": [
+        "user"
+      ],
+      "id": "ZRT_GFA_002",
+      "title": "진동 OFF + 푸시 모두 허용",
+      "mode": "semi",
+      "roles": [
+        "A",
+        "B"
+      ],
+      "pre": [
+        {
+          "parallel": [
+            [
+              {
+                "use": "메인 화면",
+                "dev": "A"
+              }
+            ],
+            [
+              {
+                "use": "메인 화면",
+                "dev": "B"
+              }
+            ]
+          ]
+        }
+      ],
+      "steps": [
+        {
+          "use": "알림 기본값으로",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "진동",
+            "class": "Switch",
+            "checked": false
+          },
+          "timeout": 3000
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "음성 메시지",
+            "class": "Switch",
+            "checked": true
+          }
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "텍스트 메시지",
+            "class": "Switch",
+            "checked": true
+          }
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "이미지 메시지",
+            "class": "Switch",
+            "checked": true
+          }
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "GPS 메시지",
+            "class": "Switch",
+            "checked": true
+          }
+        },
+        {
+          "use": "메인으로 돌아가기",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "key",
+          "key": "home"
+        },
+        {
+          "use": "메시지 보내기 준비",
+          "dev": "B"
+        },
+        {
+          "dev": "B",
+          "do": "type",
+          "value": "77060202"
+        },
+        {
+          "use": "메시지 보내기 누름",
+          "dev": "B"
+        },
+        {
+          "dev": "A",
+          "do": "openNotifications"
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "textContains": "77060202"
+          },
+          "timeout": 10000
+        },
+        {
+          "dev": "A",
+          "do": "closeNotifications"
+        },
+        {
+          "do": "ask",
+          "message": "A 의 알림 설정: 진동 끔 · 푸시 모두 켬. B 가 텍스트 메시지(77060202)를 보냈고 A 에 푸시 알림이 온 것은 자동으로 확인했습니다.\n그때 A 가 진동하지 않았으면 Pass 입니다."
+        }
+      ],
+      "teardown": [
+        {
+          "dev": "A",
+          "do": "closeNotifications",
+          "optional": true
+        },
+        {
+          "use": "강제 정리",
+          "dev": "A"
+        },
+        {
+          "use": "알림 기본값으로",
+          "dev": "A"
+        },
+        {
+          "parallel": [
+            [
+              {
+                "use": "강제 정리",
+                "dev": "A"
+              }
+            ],
+            [
+              {
+                "use": "강제 정리",
+                "dev": "B"
+              }
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "variants": [
+        "user"
+      ],
+      "id": "ZRT_GFA_004",
+      "title": "첫 실행 기본값",
+      "mode": "auto",
+      "roles": [
+        "A"
+      ],
+      "pre": [],
+      "steps": [
+        {
+          "use": "단체용 처음부터 로그인",
+          "dev": "A"
+        },
+        {
+          "use": "알림 설정 열기",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "푸시 알림",
+            "class": "Switch",
+            "checked": true
+          },
+          "timeout": 3000
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "음성 메시지",
+            "class": "Switch",
+            "checked": true
+          }
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "텍스트 메시지",
+            "class": "Switch",
+            "checked": true
+          }
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "이미지 메시지",
+            "class": "Switch",
+            "checked": true
+          }
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "GPS 메시지",
+            "class": "Switch",
+            "checked": true
+          }
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "진동",
+            "class": "Switch",
+            "checked": false
+          }
+        },
+        {
+          "use": "단체용 최초 실행",
+          "dev": "A"
+        },
+        {
+          "use": "단체용 약관 동의",
+          "dev": "A"
+        },
+        {
+          "use": "단체용 시스템 권한 거부",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "text": "허용"
+          },
+          "timeout": 8000,
+          "optional": true
+        },
+        {
+          "dev": "A",
+          "do": "permission",
+          "perm": "android.permission.RECORD_AUDIO",
+          "grant": true,
+          "optional": true
+        },
+        {
+          "dev": "A",
+          "do": "permission",
+          "perm": "android.permission.ACCESS_FINE_LOCATION",
+          "grant": true,
+          "optional": true
+        },
+        {
+          "dev": "A",
+          "do": "permission",
+          "perm": "android.permission.ACCESS_COARSE_LOCATION",
+          "grant": true,
+          "optional": true
+        },
+        {
+          "dev": "A",
+          "do": "permission",
+          "perm": "android.permission.READ_PHONE_STATE",
+          "grant": true,
+          "optional": true
+        },
+        {
+          "dev": "A",
+          "do": "permission",
+          "perm": "android.permission.BLUETOOTH_CONNECT",
+          "grant": true,
+          "optional": true
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "전화번호로 로그인"
+          },
+          "timeout": 15000
+        },
+        {
+          "use": "단체용 아이디 로그인",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "text": "허용 안함"
+          },
+          "timeout": 3000,
+          "optional": true
+        },
+        {
+          "use": "알림 설정 열기",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "푸시 알림",
+            "class": "Switch",
+            "checked": false
+          },
+          "timeout": 3000
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "음성 메시지",
+            "enabled": false
+          }
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "텍스트 메시지",
+            "enabled": false
+          }
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "이미지 메시지",
+            "enabled": false
+          }
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "GPS 메시지",
+            "enabled": false
+          }
+        }
+      ],
+      "teardown": [
+        {
+          "dev": "A",
+          "do": "permission",
+          "perm": "android.permission.POST_NOTIFICATIONS",
+          "grant": true
+        },
+        {
+          "use": "강제 정리",
+          "dev": "A"
+        },
+        {
+          "use": "푸시 알림 켜기",
+          "dev": "A"
+        },
+        {
+          "use": "강제 정리",
+          "dev": "A"
+        }
+      ]
+    },
+    {
+      "variants": [
+        "user"
+      ],
+      "id": "ZRT_GFA_005",
+      "title": "푸시 알림 켜기",
+      "mode": "auto",
+      "roles": [
+        "A"
+      ],
+      "pre": [
+        {
+          "use": "메인 화면",
+          "dev": "A"
+        },
+        {
+          "use": "푸시 알림 끄기",
+          "dev": "A"
+        }
+      ],
+      "steps": [
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "text": "푸시 알림",
+            "class": "Switch",
+            "at": [
+              0.9,
+              0.5
+            ]
+          }
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "text": "허용"
+          },
+          "timeout": 2000,
+          "optional": true
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "푸시 알림",
+            "class": "Switch",
+            "checked": true
+          },
+          "timeout": 4000
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "음성 메시지",
+            "enabled": true
+          }
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "텍스트 메시지",
+            "enabled": true
+          }
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "이미지 메시지",
+            "enabled": true
+          }
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "GPS 메시지",
+            "enabled": true
+          }
+        }
+      ],
+      "teardown": [
+        {
+          "use": "강제 정리",
+          "dev": "A"
+        },
+        {
+          "use": "푸시 알림 켜기",
+          "dev": "A"
+        },
+        {
+          "use": "강제 정리",
+          "dev": "A"
+        }
+      ]
+    },
+    {
+      "variants": [
+        "user"
+      ],
+      "id": "ZRT_GFA_006",
+      "title": "푸시 알림 끄기",
+      "mode": "auto",
+      "roles": [
+        "A",
+        "B"
+      ],
+      "pre": [
+        {
+          "parallel": [
+            [
+              {
+                "use": "메인 화면",
+                "dev": "A"
+              }
+            ],
+            [
+              {
+                "use": "메인 화면",
+                "dev": "B"
+              }
+            ]
+          ]
+        }
+      ],
+      "steps": [
+        {
+          "use": "푸시 알림 끄기",
+          "dev": "A"
+        },
+        {
+          "use": "메인으로 돌아가기",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "key",
+          "key": "home"
+        },
+        {
+          "use": "메시지 보내기 준비",
+          "dev": "B"
+        },
+        {
+          "dev": "B",
+          "do": "type",
+          "value": "77060606"
+        },
+        {
+          "use": "메시지 보내기 누름",
+          "dev": "B"
+        },
+        {
+          "dev": "A",
+          "do": "sleep",
+          "ms": 5000
+        },
+        {
+          "dev": "A",
+          "do": "openNotifications"
+        },
+        {
+          "dev": "A",
+          "expect": "gone",
+          "sel": {
+            "textContains": "77060606"
+          },
+          "timeout": 3000
+        },
+        {
+          "dev": "A",
+          "do": "closeNotifications"
+        }
+      ],
+      "teardown": [
+        {
+          "dev": "A",
+          "do": "closeNotifications",
+          "optional": true
+        },
+        {
+          "use": "강제 정리",
+          "dev": "A"
+        },
+        {
+          "use": "알림 기본값으로",
+          "dev": "A"
+        },
+        {
+          "parallel": [
+            [
+              {
+                "use": "강제 정리",
+                "dev": "A"
+              }
+            ],
+            [
+              {
+                "use": "강제 정리",
+                "dev": "B"
+              }
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "variants": [
+        "user"
+      ],
+      "id": "ZRT_GFA_007",
+      "title": "히스토리 알림 끄기",
+      "mode": "semi",
+      "roles": [
+        "A",
+        "B"
+      ],
+      "pre": [
+        {
+          "parallel": [
+            [
+              {
+                "use": "메인 화면",
+                "dev": "A"
+              }
+            ],
+            [
+              {
+                "use": "메인 화면",
+                "dev": "B"
+              }
+            ]
+          ]
+        }
+      ],
+      "steps": [
+        {
+          "use": "알림 기본값으로",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "textContains": "히스토리 알림",
+            "class": "Switch",
+            "at": [
+              0.9,
+              0.15
+            ]
+          }
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "textContains": "히스토리 알림",
+            "class": "Switch",
+            "checked": false
+          },
+          "timeout": 3000
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "푸시 알림",
+            "class": "Switch",
+            "checked": true
+          }
+        },
+        {
+          "use": "메인으로 돌아가기",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "key",
+          "key": "home"
+        },
+        {
+          "use": "메시지 보내기 준비",
+          "dev": "B"
+        },
+        {
+          "dev": "B",
+          "do": "type",
+          "value": "77060707"
+        },
+        {
+          "use": "메시지 보내기 누름",
+          "dev": "B"
+        },
+        {
+          "dev": "A",
+          "do": "openNotifications"
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "textContains": "77060707"
+          },
+          "timeout": 10000
+        },
+        {
+          "dev": "A",
+          "do": "closeNotifications"
+        },
+        {
+          "do": "ask",
+          "message": "A 의 \"히스토리 알림\"만 끈 뒤 B 가 메시지(77060707)를 보냈고, A 에 알림이 온 것은 자동으로 확인했습니다.\n그때 A 에서 효과음이 나지 않았으면 Pass 입니다."
+        }
+      ],
+      "teardown": [
+        {
+          "dev": "A",
+          "do": "closeNotifications",
+          "optional": true
+        },
+        {
+          "use": "강제 정리",
+          "dev": "A"
+        },
+        {
+          "use": "알림 기본값으로",
+          "dev": "A"
+        },
+        {
+          "parallel": [
+            [
+              {
+                "use": "강제 정리",
+                "dev": "A"
+              }
+            ],
+            [
+              {
+                "use": "강제 정리",
+                "dev": "B"
+              }
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "variants": [
+        "user"
+      ],
+      "id": "ZRT_GFA_008",
+      "title": "시스템 알림 변경 후 복귀",
+      "mode": "auto",
+      "roles": [
+        "A"
+      ],
+      "pre": [
+        {
+          "use": "메인 화면",
+          "dev": "A"
+        },
+        {
+          "use": "푸시 알림 켜기",
+          "dev": "A"
+        }
+      ],
+      "steps": [
+        {
+          "dev": "A",
+          "do": "permission",
+          "perm": "android.permission.POST_NOTIFICATIONS",
+          "grant": false
+        },
+        {
+          "dev": "A",
+          "do": "launch"
+        },
+        {
+          "unless": {
+            "text": "푸시 알림",
+            "class": "Switch"
+          },
+          "dev": "A",
+          "then": [
+            {
+              "use": "메인 화면",
+              "dev": "A"
+            },
+            {
+              "use": "알림 설정 열기",
+              "dev": "A"
+            }
+          ]
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "푸시 알림",
+            "class": "Switch",
+            "checked": false
+          },
+          "timeout": 4000
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "음성 메시지",
+            "enabled": false
+          }
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "텍스트 메시지",
+            "enabled": false
+          }
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "이미지 메시지",
+            "enabled": false
+          }
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "GPS 메시지",
+            "enabled": false
+          }
+        },
+        {
+          "dev": "A",
+          "do": "permission",
+          "perm": "android.permission.POST_NOTIFICATIONS",
+          "grant": true
+        },
+        {
+          "dev": "A",
+          "do": "key",
+          "key": "home"
+        },
+        {
+          "dev": "A",
+          "do": "launch"
+        },
+        {
+          "dev": "A",
+          "do": "sleep",
+          "ms": 1500
+        },
+        {
+          "unless": {
+            "text": "푸시 알림",
+            "class": "Switch"
+          },
+          "dev": "A",
+          "then": [
+            {
+              "use": "메인 화면",
+              "dev": "A"
+            },
+            {
+              "use": "알림 설정 열기",
+              "dev": "A"
+            }
+          ]
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "푸시 알림",
+            "class": "Switch",
+            "checked": true
+          },
+          "timeout": 4000
+        }
+      ],
+      "teardown": [
+        {
+          "dev": "A",
+          "do": "permission",
+          "perm": "android.permission.POST_NOTIFICATIONS",
+          "grant": true
+        },
+        {
+          "use": "강제 정리",
+          "dev": "A"
+        },
+        {
+          "use": "푸시 알림 켜기",
+          "dev": "A"
+        },
+        {
+          "use": "강제 정리",
+          "dev": "A"
+        }
+      ]
+    },
+    {
+      "variants": [
+        "user"
+      ],
+      "id": "ZRT_GGA_001",
+      "title": "GPS 사용 비활성화",
+      "mode": "semi",
+      "roles": [
+        "A",
+        "B"
+      ],
+      "pre": [
+        {
+          "parallel": [
+            [
+              {
+                "use": "메인 화면",
+                "dev": "A"
+              }
+            ],
+            [
+              {
+                "use": "메인 화면",
+                "dev": "B"
+              },
+              {
+                "use": "상대 닉네임 저장",
+                "dev": "B"
+              }
+            ]
+          ]
+        }
+      ],
+      "steps": [
+        {
+          "use": "프라이버시 모드 열기",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "scrollTo",
+          "sel": {
+            "textContains": "GPS",
+            "class": "Switch"
+          }
+        },
+        {
+          "if": {
+            "textContains": "GPS",
+            "class": "Switch",
+            "checked": true
+          },
+          "dev": "A",
+          "timeout": 500,
+          "then": [
+            {
+              "dev": "A",
+              "do": "tap",
+              "sel": {
+                "textContains": "GPS",
+                "class": "Switch",
+                "at": [
+                  0.9,
+                  0.5
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "textContains": "GPS",
+            "class": "Switch",
+            "checked": false
+          },
+          "timeout": 3000
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "text": "변경사항 저장",
+            "class": "Button"
+          },
+          "timeout": 3000
+        },
+        {
+          "use": "메인으로 돌아가기",
+          "dev": "A"
+        },
+        {
+          "use": "송신 시작",
+          "dev": "B"
+        },
+        {
+          "use": "수신 중",
+          "dev": "A"
+        },
+        {
+          "dev": "B",
+          "do": "sleep",
+          "ms": 2000
+        },
+        {
+          "use": "송신 종료",
+          "dev": "B"
+        },
+        {
+          "use": "대기 상태",
+          "dev": "A"
+        },
+        {
+          "use": "대화 탭 열기",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "textMatches": "^$var.peer\\s"
+          },
+          "timeout": 5000
+        },
+        {
+          "do": "ask",
+          "message": "A 의 히스토리 GPS 사용을 끈 뒤 B 가 송신했습니다. 대화 탭 맨 아래 새 항목의 위치 정보가 숨김 처리돼 있으면 Pass 입니다."
+        }
+      ],
+      "teardown": [
+        {
+          "use": "강제 정리",
+          "dev": "A"
+        },
+        {
+          "use": "프라이버시 모드 열기",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "scrollTo",
+          "sel": {
+            "textContains": "GPS",
+            "class": "Switch"
+          },
+          "optional": true
+        },
+        {
+          "if": {
+            "textContains": "GPS",
+            "class": "Switch",
+            "checked": false
+          },
+          "dev": "A",
+          "timeout": 500,
+          "then": [
+            {
+              "dev": "A",
+              "do": "tap",
+              "sel": {
+                "textContains": "GPS",
+                "class": "Switch",
+                "at": [
+                  0.9,
+                  0.5
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "text": "변경사항 저장",
+            "class": "Button"
+          },
+          "timeout": 3000,
+          "optional": true
+        },
+        {
+          "parallel": [
+            [
+              {
+                "use": "강제 정리",
+                "dev": "A"
+              }
+            ],
+            [
+              {
+                "use": "정리",
+                "dev": "B"
+              }
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "variants": [
+        "user"
+      ],
+      "id": "ZRT_GGA_003",
+      "title": "모든 무전 기록 삭제",
+      "mode": "auto",
+      "roles": [
+        "A"
+      ],
+      "pre": [
+        {
+          "use": "메인 화면",
+          "dev": "A"
+        },
+        {
+          "use": "송신 시작",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "sleep",
+          "ms": 1500
+        },
+        {
+          "use": "송신 종료",
+          "dev": "A"
+        }
+      ],
+      "steps": [
+        {
+          "use": "히스토리 저장 설정 열기",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "scrollTo",
+          "sel": {
+            "textContains": "모든 무전 기록 삭제"
+          }
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "textContains": "모든 무전 기록 삭제"
+          }
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "textMatches": "^(확인|삭제|삭제하기|전체 삭제하기)$",
+            "class": "Button"
+          },
+          "timeout": 3000
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "textContains": "히스토리가 삭제되었습니다"
+          },
+          "timeout": 5000
+        },
+        {
+          "use": "메인으로 돌아가기",
+          "dev": "A"
+        },
+        {
+          "use": "대화 탭 열기",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "textContains": "아직 아무 대화도 없네요"
+          },
+          "timeout": 4000
+        }
+      ],
+      "teardown": [
+        {
+          "use": "정리",
+          "dev": "A"
+        }
+      ]
+    },
+    {
+      "variants": [
+        "user"
+      ],
+      "id": "ZRT_GHA_001",
+      "title": "백그라운드 PTT 허용",
+      "mode": "auto",
+      "roles": [
+        "A",
+        "B"
+      ],
+      "pre": [
+        {
+          "parallel": [
+            [
+              {
+                "use": "메인 화면",
+                "dev": "A"
+              }
+            ],
+            [
+              {
+                "use": "메인 화면",
+                "dev": "B"
+              },
+              {
+                "use": "상대 닉네임 저장",
+                "dev": "B"
+              }
+            ]
+          ]
+        },
+        {
+          "use": "프라이버시 모드 열기",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "scrollTo",
+          "sel": {
+            "textContains": "백그라운드 PTT",
+            "class": "Switch"
+          },
+          "optional": true
+        },
+        {
+          "unless": {
+            "textContains": "백그라운드 PTT"
+          },
+          "dev": "A",
+          "then": [
+            {
+              "dev": "A",
+              "do": "skip",
+              "message": "이 앱 버전의 프라이버시 모드에는 [백그라운드 PTT] 설정이 없습니다 (채널 입장/퇴장 알림·GPS·속도 공유만 있음) — 해당 없음"
+            }
+          ]
+        },
+        {
+          "if": {
+            "textContains": "백그라운드 PTT",
+            "class": "Switch",
+            "checked": true
+          },
+          "dev": "A",
+          "timeout": 500,
+          "then": [
+            {
+              "dev": "A",
+              "do": "save",
+              "name": "bgOn",
+              "sel": {
+                "textContains": "백그라운드 PTT",
+                "class": "Switch",
+                "checked": true
+              }
+            }
+          ]
+        }
+      ],
+      "steps": [
+        {
+          "if": {
+            "textContains": "백그라운드 PTT",
+            "class": "Switch",
+            "checked": false
+          },
+          "dev": "A",
+          "timeout": 500,
+          "then": [
+            {
+              "dev": "A",
+              "do": "tap",
+              "sel": {
+                "textContains": "백그라운드 PTT",
+                "class": "Switch",
+                "at": [
+                  0.9,
+                  0.5
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "textContains": "백그라운드 PTT",
+            "class": "Switch",
+            "checked": true
+          },
+          "timeout": 3000
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "text": "변경사항 저장",
+            "class": "Button"
+          },
+          "timeout": 3000,
+          "optional": true
+        },
+        {
+          "use": "메인으로 돌아가기",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "key",
+          "key": "home"
+        },
+        {
+          "dev": "A",
+          "expect": "activity",
+          "contains": "launcher",
+          "timeout": 5000
+        },
+        {
+          "use": "송신 시작",
+          "dev": "B"
+        },
+        {
+          "dev": "A",
+          "do": "openNotifications"
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "$var.peer"
+          },
+          "timeout": 5000
+        },
+        {
+          "dev": "A",
+          "do": "closeNotifications"
+        },
+        {
+          "use": "송신 종료",
+          "dev": "B"
+        }
+      ],
+      "teardown": [
+        {
+          "dev": "A",
+          "do": "closeNotifications",
+          "optional": true
+        },
+        {
+          "use": "강제 정리",
+          "dev": "A"
+        },
+        {
+          "ifNoVar": "bgOn",
+          "then": [
+            {
+              "use": "프라이버시 모드 열기",
+              "dev": "A"
+            },
+            {
+              "dev": "A",
+              "do": "scrollTo",
+              "sel": {
+                "textContains": "백그라운드 PTT",
+                "class": "Switch"
+              },
+              "optional": true
+            },
+            {
+              "if": {
+                "textContains": "백그라운드 PTT",
+                "class": "Switch",
+                "checked": true
+              },
+              "dev": "A",
+              "timeout": 500,
+              "then": [
+                {
+                  "dev": "A",
+                  "do": "tap",
+                  "sel": {
+                    "textContains": "백그라운드 PTT",
+                    "class": "Switch",
+                    "at": [
+                      0.9,
+                      0.5
+                    ]
+                  }
+                },
+                {
+                  "dev": "A",
+                  "do": "tap",
+                  "sel": {
+                    "text": "변경사항 저장",
+                    "class": "Button"
+                  },
+                  "timeout": 3000,
+                  "optional": true
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "parallel": [
+            [
+              {
+                "use": "강제 정리",
+                "dev": "A"
+              }
+            ],
+            [
+              {
+                "use": "정리",
+                "dev": "B"
+              }
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "variants": [
+        "user"
+      ],
+      "id": "ZRT_GHA_002",
+      "title": "입·퇴장 알림 해제",
+      "mode": "semi",
+      "roles": [
+        "A",
+        "B"
+      ],
+      "pre": [
+        {
+          "parallel": [
+            [
+              {
+                "use": "메인 화면",
+                "dev": "A"
+              },
+              {
+                "use": "채널명 저장",
+                "dev": "A"
+              }
+            ],
+            [
+              {
+                "use": "메인 화면",
+                "dev": "B"
+              }
+            ]
+          ]
+        }
+      ],
+      "steps": [
+        {
+          "use": "프라이버시 모드 열기",
+          "dev": "A"
+        },
+        {
+          "if": {
+            "textContains": "입장 알림",
+            "class": "Switch",
+            "checked": true
+          },
+          "dev": "A",
+          "timeout": 500,
+          "then": [
+            {
+              "dev": "A",
+              "do": "tap",
+              "sel": {
+                "textContains": "입장 알림",
+                "class": "Switch",
+                "at": [
+                  0.9,
+                  0.5
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "if": {
+            "textContains": "퇴장 알림",
+            "class": "Switch",
+            "checked": true
+          },
+          "dev": "A",
+          "timeout": 500,
+          "then": [
+            {
+              "dev": "A",
+              "do": "tap",
+              "sel": {
+                "textContains": "퇴장 알림",
+                "class": "Switch",
+                "at": [
+                  0.9,
+                  0.5
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "textContains": "입장 알림",
+            "class": "Switch",
+            "checked": false
+          },
+          "timeout": 3000
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "text": "변경사항 저장",
+            "class": "Button"
+          },
+          "timeout": 3000
+        },
+        {
+          "use": "메인으로 돌아가기",
+          "dev": "A"
+        },
+        {
+          "use": "다른 채널로 이동",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "do": "sleep",
+          "ms": 3000
+        },
+        {
+          "use": "원래 채널로 이동",
+          "dev": "A"
+        },
+        {
+          "do": "ask",
+          "message": "A 의 프라이버시 모드에서 입·퇴장 알림을 끄고 저장한 뒤, A 가 채널에서 나갔다가 다시 들어왔습니다.\nB 에서 A 의 퇴장·입장 안내 음성(TTS)이 나오지 않았으면 Pass 입니다."
+        }
+      ],
+      "teardown": [
+        {
+          "use": "강제 정리",
+          "dev": "A"
+        },
+        {
+          "use": "프라이버시 모드 열기",
+          "dev": "A"
+        },
+        {
+          "if": {
+            "textContains": "입장 알림",
+            "class": "Switch",
+            "checked": false
+          },
+          "dev": "A",
+          "timeout": 500,
+          "then": [
+            {
+              "dev": "A",
+              "do": "tap",
+              "sel": {
+                "textContains": "입장 알림",
+                "class": "Switch",
+                "at": [
+                  0.9,
+                  0.5
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "if": {
+            "textContains": "퇴장 알림",
+            "class": "Switch",
+            "checked": false
+          },
+          "dev": "A",
+          "timeout": 500,
+          "then": [
+            {
+              "dev": "A",
+              "do": "tap",
+              "sel": {
+                "textContains": "퇴장 알림",
+                "class": "Switch",
+                "at": [
+                  0.9,
+                  0.5
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "text": "변경사항 저장",
+            "class": "Button"
+          },
+          "timeout": 3000,
+          "optional": true
+        },
+        {
+          "parallel": [
+            [
+              {
+                "use": "강제 정리",
+                "dev": "A"
+              }
+            ],
+            [
+              {
+                "use": "정리",
+                "dev": "B"
+              }
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "variants": [
+        "user"
+      ],
+      "id": "ZRT_GIA_002",
+      "title": "그룹 선택",
+      "mode": "auto",
+      "roles": [
+        "A"
+      ],
+      "pre": [
+        {
+          "use": "메인 화면",
+          "dev": "A"
+        },
+        {
+          "use": "설정 열기",
+          "dev": "A"
+        },
+        {
+          "unless": {
+            "textContains": "그룹 선택"
+          },
+          "dev": "A",
+          "then": [
+            {
+              "dev": "A",
+              "do": "skip",
+              "message": "설정 맨 위에 [그룹 선택] 메뉴가 없습니다 — 그룹이 하나뿐인 계정이라 해당 없음. 그룹이 여러 개인 계정을 역할 A 에 배정하면 점검됩니다"
+            }
+          ]
+        },
+        {
+          "dev": "A",
+          "do": "save",
+          "name": "grp0",
+          "sel": {
+            "textMatches": "^그룹 선택\\s"
+          },
+          "match": "^그룹 선택\\s(.+)$",
+          "timeout": 3000
+        }
+      ],
+      "steps": [
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "textContains": "그룹 선택"
+          }
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "textMatches": "^(?!$var.grp0$|변경$|취소$|그룹 선택).+$",
+            "clickable": true
+          },
+          "timeout": 3000
+        },
+        {
+          "dev": "A",
+          "do": "tap",
+          "sel": {
+            "text": "변경",
+            "class": "Button"
+          },
+          "timeout": 3000
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "text": "눌러서 말하기"
+          },
+          "timeout": 30000
+        },
+        {
+          "use": "설정 열기",
+          "dev": "A"
+        },
+        {
+          "dev": "A",
+          "expect": "visible",
+          "sel": {
+            "textMatches": "^그룹 선택\\s(?!$var.grp0$)"
+          },
+          "timeout": 4000
+        }
+      ],
+      "teardown": [
+        {
+          "use": "강제 정리",
+          "dev": "A"
+        },
+        {
+          "use": "설정 열기",
+          "dev": "A"
+        },
+        {
+          "if": {
+            "textMatches": "^그룹 선택\\s(?!$var.grp0$)"
+          },
+          "dev": "A",
+          "timeout": 2000,
+          "then": [
+            {
+              "dev": "A",
+              "do": "tap",
+              "sel": {
+                "textContains": "그룹 선택"
+              }
+            },
+            {
+              "dev": "A",
+              "do": "tap",
+              "sel": {
+                "text": "$var.grp0"
+              },
+              "timeout": 3000
+            },
+            {
+              "dev": "A",
+              "do": "tap",
+              "sel": {
+                "text": "변경",
+                "class": "Button"
+              },
+              "timeout": 3000
+            },
+            {
+              "dev": "A",
+              "expect": "visible",
+              "sel": {
+                "text": "눌러서 말하기"
+              },
+              "timeout": 30000
+            }
+          ]
+        },
+        {
+          "use": "강제 정리",
+          "dev": "A"
+        }
+      ]
+    }
+  ]
+}

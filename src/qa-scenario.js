@@ -58,6 +58,16 @@ const ACTIONS = {
   },
   prompt: s => (typeof s.message === 'string' && s.message ? null : 'message 가 필요합니다'),
   ask: s => (typeof s.message === 'string' && s.message ? null : 'message 가 필요합니다'),
+  // 임의 값(영문 소문자·숫자)을 $var.<name> 으로 — 임시 사용자의 닉네임·아이디·비밀번호처럼 파일에 적으면 안 되거나
+  // 실행마다 달라야 하는 값. 값은 기록에 남기지 않는다.
+  random: s => {
+    if (!(typeof s.name === 'string' && /^[A-Za-z0-9_]+$/.test(s.name))) return 'name(영문·숫자·_) 이 필요합니다 — $var.<name> 으로 쓴다'
+    if (s.len !== undefined && !(Number.isInteger(s.len) && s.len >= 2 && s.len <= 20)) return 'len 은 2~20 정수입니다'
+    if (s.prefix !== undefined && !/^[A-Za-z0-9_]*$/.test(String(s.prefix))) return 'prefix 는 영문·숫자·_ 만 됩니다 (기기 입력이 영문·숫자만 된다)'
+    return null
+  },
+  // 이 항목을 Skipped 로 끝낸다 — 계정 권한·빌드가 항목 조건과 다를 때 if/unless 안에서 쓴다
+  skip: s => (typeof s.message === 'string' && s.message ? null : 'message 가 필요합니다'),
 }
 
 // 판정

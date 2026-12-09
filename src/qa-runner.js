@@ -188,6 +188,14 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
     // 기기를 쓰지 않는 단계
     if (name === 'sleep') { await wait(s.ms); return { ok: true, message: `${s.ms}ms 대기` } }
     if (name === 'prompt' || name === 'ask') return ask(s, ctx)
+    if (name === 'skip') { ctx.skipped = s.message; throw new ItemBlocked('__skip__') }
+    if (name === 'random') {
+      const abc = 'abcdefghijkmnpqrstuvwxyz23456789'
+      let v = String(s.prefix || '')
+      for (let i = 0; i < (s.len || 8); i++) v += abc[Math.floor(Math.random() * abc.length)]
+      ctx.vars[s.name] = v
+      return { ok: true, message: `$var.${s.name} = 임의 값 ${v.length}자` }
+    }
 
     const role = roleOf(s.dev)
     const d = role.driver
@@ -796,6 +804,8 @@ if (require.main === module) {
       NO_ACCOUNT: { id: 'NO_ACCOUNT', roles: ['A'], pre: [{ dev: 'A', do: 'type', value: '$account.phone' }], steps: [{ dev: 'A', do: 'stop' }], teardown: [] },
       CRASH: { id: 'CRASH', roles: ['A'], pre: [], steps: [{ dev: 'A', do: 'tap', sel: { text: '동의하기' } }], teardown: [] },
       SEMI: { id: 'SEMI', mode: 'semi', roles: ['A'], pre: [], steps: [{ do: 'prompt', message: '관리자 페이지에서 재시작 요청을 보내 주세요' }, { dev: 'A', expect: 'appRunning' }], teardown: [] },
+      RAND: { id: 'RAND', roles: ['A'], pre: [], steps: [{ do: 'random', name: 'pw', prefix: 'qa', len: 6 }, { dev: 'A', do: 'type', value: '$var.pw' }], teardown: [] },
+      SKIP_IF: { id: 'SKIP_IF', roles: ['A'], pre: [], steps: [{ unless: { text: '없는 메뉴' }, dev: 'A', then: [{ do: 'skip', message: '이 계정에는 메뉴 권한이 없습니다' }] }, { dev: 'A', do: 'stop' }], teardown: [{ dev: 'A', do: 'launch' }] },
       COUNT: { id: 'COUNT', roles: ['A'], pre: [], steps: [{ dev: 'A', expect: 'count', sel: { class: 'Button' }, op: '>=', value: 3 }], teardown: [] },
       DISAPPEAR: { id: 'DISAPPEAR', roles: ['A'], pre: [], steps: [{ dev: 'A', do: 'tap', sel: { text: '동의하기' } }, { dev: 'A', expect: 'disappears', sel: { text: '동의하기' } }, { dev: 'A', expect: 'disappears', sel: { text: '로그인' }, timeout: 10 }], teardown: [] },
       SAVE: {
@@ -916,6 +926,16 @@ if (require.main === module) {
     answers = [{ action: 'continue' }]
     const r5 = await mk({ A: fakeDevice('A', { screens, start: 'main' }) }, { scenarios }).run({ items: [{ id: 'SEMI' }] })
     assert.strictEqual(r5.items[0].status, 'Pass')
+    const RD = fakeDevice('A', { screens, start: 'main' })
+    const rr = await mk({ A: RD }, { scenarios }).run({ items: [{ id: 'RAND' }] })
+    assert.strictEqual(rr.items[0].status, 'Pass', rr.items[0].reason)
+    assert.ok(/^qa[a-z0-9]{6}$/.test(RD.st.typed[0]), '임의 값이 입력된다: ' + RD.st.typed[0])
+    assert.ok(!JSON.stringify(rr.items[0].steps).includes(RD.st.typed[0].slice(2)), '임의 값은 기록에 남지 않는다')
+    const SKD = fakeDevice('A', { screens, start: 'main' })
+    const rs = await mk({ A: SKD }, { scenarios }).run({ items: [{ id: 'SKIP_IF' }] })
+    assert.strictEqual(rs.items[0].status, 'Skipped', 'skip 단계는 항목을 Skipped 로 끝낸다')
+    assert.strictEqual(rs.items[0].reason, '이 계정에는 메뉴 권한이 없습니다')
+    assert.ok(SKD.st.running && SKD.st.launches === 1, 'skip 뒤 남은 단계는 돌지 않고 teardown 은 돈다')
     answers = [{ action: 'block', note: '관리자 계정 없음' }]
     const r6 = await mk({ A: fakeDevice('A', { screens, start: 'main' }) }, { scenarios }).run({ items: [{ id: 'SEMI' }] })
     assert.strictEqual(r6.items[0].status, 'Blocked')
