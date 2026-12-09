@@ -356,9 +356,53 @@ async function attachFile(cfg, key, filename, buf) {
       makeBody,
     })
     if (!r.ok) return { ok: false, message: errText(r), status: r.status }
-    return { ok: true }
+    // Jira 가 실제로 저장한 이름 — 본문에 넣는 !이름! 이 이 값과 같아야 그림이 뜬다
+    const stored = Array.isArray(r.body) && r.body[0] && r.body[0].filename
+    return { ok: true, filename: stored || filename }
   } catch (e) {
     return { ok: false, message: `첨부 실패: ${e.message}` }
+  }
+}
+
+// ── 첨부를 본문에 보이기 ─────────────────────────────────────────────
+// 첨부만 하면 티켓 아래쪽 첨부 칸에만 있어 열어 봐야 한다. 올린 뒤 본문(위키 마크업) 끝에
+// 그림·영상은 !이름! 으로 바로 보이게, 그 밖의 파일(logcat·XML)은 [^이름] 링크로 붙인다.
+// 이름에 공백·! | [ ] ^ 가 있으면 마크업이 깨지므로 올릴 때부터 이름을 정리한다.
+const INLINE_RE = /\.(png|jpe?g|gif|webp|bmp|mp4|mov|webm|m4v)$/i
+const VIDEO_RE = /\.(mp4|mov|webm|m4v)$/i
+
+function safeAttachName(name) {
+  const s = String(name || '').replace(/[\s!|[\]^{}#]+/g, '_').replace(/_+/g, '_')
+  return s || `attachment_${Date.now()}`
+}
+
+function attachmentMarkup(filenames) {
+  const files = [...new Set((filenames || []).filter(Boolean))]
+  if (!files.length) return ''
+  const media = files.filter(f => INLINE_RE.test(f))
+  const others = files.filter(f => !INLINE_RE.test(f))
+  // 그림은 같은 줄에 나란히(폭을 줄여서), 영상은 한 줄씩
+  const pics = media.filter(f => !VIDEO_RE.test(f)).map(f => `!${f}|width=300!`)
+  const vids = media.filter(f => VIDEO_RE.test(f)).map(f => `!${f}|width=480!`)
+  const lines = ['h3. 첨부']
+  if (pics.length) lines.push(pics.join(' '))
+  lines.push(...vids)
+  if (others.length) lines.push(others.map(f => `* [^${f}]`).join('\n'))
+  return lines.join('\n\n')
+}
+
+// 본문 교체. 편집 화면에 설명이 없는 프로젝트 등에서 실패하면 호출한 쪽이 경고로만 돌려준다.
+async function setDescription(cfg, key, description) {
+  try {
+    const r = await jiraFetch(cfg, `/rest/api/2/issue/${encodeURIComponent(key)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fields: { description } }),
+    })
+    if (!r.ok) return { ok: false, message: errText(r), status: r.status }
+    return { ok: true }
+  } catch (e) {
+    return { ok: false, message: `본문 수정 실패: ${e.message}` }
   }
 }
 
@@ -476,7 +520,7 @@ function baseCacheClearForTest() { baseCache.clear(); cloudIdCache.clear() }
 
 module.exports = {
   DEFAULT_SITE, authHeader, apiBase, errText, missingFields, buildIssueBody,
-  createIssue, attachFile, testConn, listIssueTypes, listCreateFields, buildExtraFields, searchAssignable, pingAuth,
+  createIssue, attachFile, safeAttachName, attachmentMarkup, setDescription, testConn, listIssueTypes, listCreateFields, buildExtraFields, searchAssignable, pingAuth,
   listBoards, listSprints, pickActiveSprint, resolveSprint, addIssueToSprint,
 }
 
@@ -733,6 +777,29 @@ if (require.main === module) {
     const denied = await addIssueToSprint(cfgA, 6, 'PROJ-12')
     assert.ok(!denied.ok && denied.message.includes('스프린트 권한'), '권한 안내가 없다: ' + denied.message)
 
-    console.log('jira.js 자가진단 통과 — 주소 4 / 페이로드 5 / 오류문구 4 / 필수값 4 / 토큰 폴백 4 / 원인 안내 3 / 이슈타입 3 / 필드 7 / 스프린트 15')
+    // 첨부를 본문에: 이름 정리 → 마크업 → 저장된 이름 · 본문 교체
+    assert.strictEqual(safeAttachName('화면 녹화 [1]!.mp4'), '화면_녹화_1_.mp4', '마크업을 깨는 글자는 _ 로')
+    assert.strictEqual(safeAttachName('ZRT_AAA_001_A-screen.png'), 'ZRT_AAA_001_A-screen.png')
+    assert.strictEqual(attachmentMarkup([]), '', '첨부가 없으면 본문을 건드리지 않는다')
+    const mk2 = attachmentMarkup(['a.png', 'b.JPG', 'rec.mp4', 'logcat.txt', 'A-screen.xml', 'a.png'])
+    assert.strictEqual(mk2, 'h3. 첨부\n\n!a.png|width=300! !b.JPG|width=300!\n\n!rec.mp4|width=480!\n\n* [^logcat.txt]\n* [^A-screen.xml]',
+      '그림은 한 줄, 영상은 따로, 나머지는 링크, 중복 제거: ' + mk2)
+    const editCalls = []
+    global.fetch = async (url, opts = {}) => {
+      editCalls.push({ url, method: opts.method, body: opts.body })
+      if (url.endsWith('/attachments')) return mk(200, [{ filename: 'shot (1).png' }])
+      if (/\/issue\/PROJ-3$/.test(url)) return mk(204, null)
+      if (/\/issue\/PROJ-4$/.test(url)) return mk(400, { errors: { description: '편집 화면에 없음' } })
+      return mk(404, {})
+    }
+    const att = await attachFile(cfgA, 'PROJ-3', 'shot.png', Buffer.from('x'))
+    assert.ok(att.ok && att.filename === 'shot (1).png', 'Jira 가 바꾼 이름을 돌려준다: ' + att.filename)
+    assert.ok((await setDescription(cfgA, 'PROJ-3', '본문')).ok)
+    const put = editCalls.find(c => c.method === 'PUT')
+    assert.deepStrictEqual(JSON.parse(put.body), { fields: { description: '본문' } })
+    const noDesc = await setDescription(cfgA, 'PROJ-4', '본문')
+    assert.ok(!noDesc.ok && noDesc.message.includes('편집 화면'), '실패 사유를 돌려준다: ' + noDesc.message)
+
+    console.log('jira.js 자가진단 통과 — 주소 4 / 페이로드 5 / 오류문구 4 / 필수값 4 / 토큰 폴백 4 / 원인 안내 3 / 이슈타입 3 / 필드 7 / 스프린트 15 / 첨부 본문 8')
   })().catch(e => { console.error('자가진단 실패:', e.message); process.exit(1) })
 }

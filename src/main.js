@@ -898,6 +898,14 @@ ipcMain.handle('jira:create', async (_, issue) => {
   const r = await jira.createIssue(cfg, { ...issue, project: issue.project || cfg.project, extra })
   if (!r.ok) return r
 
+  // 올린 첨부 이름 — 마지막에 본문에 그림·영상·링크로 붙인다 (attachmentMarkup)
+  const attached = []
+  const attach = async (name, buf) => {
+    const a = await jira.attachFile(cfg, r.key, jira.safeAttachName(name), buf)
+    if (a.ok) attached.push(a.filename)
+    return a
+  }
+
   // QA 실패 항목에서 연 경우: 실행 기록에 남은 증거(스크린샷·화면 구조·logcat)를 붙인다.
   // 렌더러가 보낸 경로는 실행 기록 폴더 안의 것만 받는다.
   if (issue.qaRunId && Array.isArray(issue.qaEvidence)) {
@@ -905,7 +913,7 @@ ipcMain.handle('jira:create', async (_, issue) => {
       const p = qaEvidencePath(issue.qaRunId, rel)
       if (!p) continue
       try {
-        const a = await jira.attachFile(cfg, r.key, `${issue.qaItemId || 'qa'}_${path.basename(p)}`, fs.readFileSync(p))
+        const a = await attach(`${issue.qaItemId || 'qa'}_${path.basename(p)}`, fs.readFileSync(p))
         if (!a.ok) r.warn = (r.warn ? r.warn + ' / ' : '') + `증거 첨부 실패(${path.basename(p)}): ${a.message}`
       } catch (e) {
         r.warn = (r.warn ? r.warn + ' / ' : '') + `증거 파일을 읽지 못했습니다: ${e.message}`
@@ -917,25 +925,33 @@ ipcMain.handle('jira:create', async (_, issue) => {
   if (issue.attachShot && issue.serial) {
     const shot = await screencap(issue.serial)
     if (shot.ok) {
-      const a = await jira.attachFile(cfg, r.key, `screenshot_${Date.now()}.png`, shot.buf)
+      const a = await attach(`screenshot_${Date.now()}.png`, shot.buf)
       if (!a.ok) r.warn = '스크린샷 첨부 실패: ' + a.message
     } else {
       r.warn = '스크린샷 촬영 실패: ' + shot.message
     }
   }
   if (issue.attachLog && issue.logText) {
-    const a = await jira.attachFile(cfg, r.key, `logcat_${Date.now()}.txt`,
+    const a = await attach(`logcat_${Date.now()}.txt`,
       Buffer.from(issue.logText, 'utf8'))
     if (!a.ok) r.warn = (r.warn ? r.warn + ' / ' : '') + '로그 첨부 실패: ' + a.message
   }
   if (issue.videoPath) {
     try {
       const buf = fs.readFileSync(issue.videoPath)
-      const a = await jira.attachFile(cfg, r.key, path.basename(issue.videoPath), buf)
+      const a = await attach(path.basename(issue.videoPath), buf)
       if (!a.ok) r.warn = (r.warn ? r.warn + ' / ' : '') + '영상 첨부 실패: ' + a.message
     } catch (e) {
       r.warn = (r.warn ? r.warn + ' / ' : '') + '영상 파일을 읽지 못했습니다: ' + e.message
     }
+  }
+
+  // 첨부를 본문 끝에 보이게 한다. 실패해도 첨부 칸에는 남아 있으니 경고로만 돌려준다.
+  const markup = jira.attachmentMarkup(attached)
+  if (markup) {
+    const desc = String(issue.description || '').trimEnd()
+    const u = await jira.setDescription(cfg, r.key, desc ? desc + '\n\n' + markup : markup)
+    if (!u.ok) r.warn = (r.warn ? r.warn + ' / ' : '') + '첨부를 본문에 넣지 못했습니다(첨부 칸에는 있음): ' + u.message
   }
 
   // 스프린트 지정 — 첨부와 마찬가지로 실패해도 이슈는 이미 만들어졌으니 경고로만 돌려준다.

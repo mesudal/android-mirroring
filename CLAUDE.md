@@ -98,6 +98,8 @@ Jira(`src/jira.js`)는 **REST API v2** 를 쓴다 — v3 는 description 을 ADF
 
 **스프린트는 이슈를 만든 뒤 Agile API(`POST /rest/agile/1.0/sprint/{id}/issue`)로 넣는다.** 스프린트는 사이트마다 번호가 다른 커스텀 필드이고 생성 화면에 없으면 생성 API 가 거부하므로 생성 본문에 넣지 않는다. 설정(`jira.json`)은 `sprintMode`(`off` / `active` / `fixed`)·`boardId`·`boardName`·`sprintId`·`sprintName`. `active` 는 발행할 때마다 `resolveSprint()` 가 보드의 진행 중 스프린트를 고른다(병렬 스프린트면 그 보드에서 만든 것 → 먼저 끝나는 것, `pickActiveSprint()` — 렌더러의 안내 문구용 `jiraPickActive()` 와 규칙을 맞춰 둘 것). 완료된 스프린트는 Jira 가 거부하므로 `fixed` 는 넣기 전에 상태를 확인한다. 스프린트 실패는 첨부 실패처럼 `r.warn` 으로만 돌려준다(이슈는 이미 만들어졌다). Agile API 의 401/403 은 스코프형 토큰의 Jira Software 권한 누락일 수 있어 `agileErr()` 가 그 안내를 붙인다.
 
+**첨부는 본문에도 보인다.** 이슈 생성 → 첨부 업로드 뒤 `attachmentMarkup()` 이 만든 `h3. 첨부` 블록(그림·영상 `!이름|width=…!`, logcat·XML 은 `[^이름]` 링크)을 본문 끝에 붙여 `setDescription()`(PUT)으로 교체한다. 마크업은 Jira 가 실제로 저장한 이름(첨부 응답의 `filename`)으로 써야 그림이 뜨고, 공백·`! | [ ] ^` 는 마크업을 깨므로 올릴 때 `safeAttachName()` 으로 정리한다. 본문 교체 실패(편집 화면에 설명이 없는 프로젝트 등)는 경고로만 돌려준다 — 첨부 칸에는 남아 있다.
+
 QA 화면 확인은 `src/qa-driver.js` 가 ADB UIAutomator XML을 읽고 `src/qa-xml.js` 가 접근성 요소와 좌표를 파싱한다. 렌더러의 QA 탭은 역할별 기기·앱 변형을 선택하고 화면 요소를 확인·탭한다(좌표 탭, 글자로 누르기).
 
 **QA 자동 진행** — 체크리스트(CSV) × 시나리오(JSON) → 실행기 → 회차 기록. 순수 로직은 전부 자가진단이 있다(실행기는 가짜 기기로).
