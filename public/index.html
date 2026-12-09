@@ -367,7 +367,7 @@
               <div class="ctrl-title">자동 QA 실행</div>
               <select id="qaRunScope" class="settings-input" aria-label="실행 범위" onchange="onQaRunOptionChange()">
                 <option value="default">지난 Fail·Blocked + 자동 항목 전체 (기본)</option>
-                <option value="graded">등급(필수·회귀·전체)이 적힌 항목만</option>
+                <option value="graded">등급(필수·필요시)이 적힌 항목만</option>
                 <option value="failed">지난 Fail·Blocked 만 (수정 확인)</option>
                 <option value="all">전체 항목</option>
                 <option value="custom">직접 고른 항목</option>
@@ -1019,7 +1019,7 @@
     </div>
   </div>
 
-  <!-- QA 실행 결과 — 회차별 기록, 지난 회차와의 변화(수정 확인·회귀), 증거, Jira -->
+  <!-- QA 실행 결과 — 회차별 기록, 지난 회차와의 변화(수정 확인·재실패), 증거, Jira -->
   <div class="overlay" id="qaResultOverlay" onclick="if(event.target===this) closeQaResults()">
     <div class="modal qa-wide-modal">
       <h2>QA 실행 결과</h2>
@@ -1029,7 +1029,7 @@
           <option value="">전체</option>
           <option value="bad">Fail·Blocked</option>
           <option value="done">돈 항목만 (진행 중 포함)</option>
-          <option value="regression">회귀 (지난 Pass → 이번 Fail)</option>
+          <option value="regression">재실패 (지난 Pass → 이번 Fail)</option>
           <option value="fixed">수정 확인 (지난 Fail → 이번 Pass)</option>
           <option value="before">업데이트 전 단계</option>
         </select>

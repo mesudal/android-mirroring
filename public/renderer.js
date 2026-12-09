@@ -985,7 +985,7 @@ const qaAuto = {
 const QA_LIVE_ID = '__live'
 const QA_RUNNING = '진행 중'
 const QA_STATUS_CLASS = { Pass: 'pass', Fail: 'fail', Blocked: 'blocked', Skipped: 'skipped', 'To do': 'todo', [QA_RUNNING]: 'running' }
-const QA_CHANGE_LABEL = { fixed: '수정 확인', regression: '회귀', still: '미해결', new: '처음' }
+const QA_CHANGE_LABEL = { fixed: '수정 확인', regression: '재실패', still: '미해결', new: '처음' }
 const QA_PHASE_LABEL = { before: '업데이트 전', after: '업데이트 후' }
 // 변경 기반 범위에서 항목이 들어온 사유 (qa-results.js changedPlan 과 같은 키)
 const QA_WHY_LABEL = { changed: '바뀐 기능', related: '연관 기능', smoke: '필수', failed: '지난 실패' }
@@ -1388,7 +1388,7 @@ function onQaProgress(e) {
       closeQaAsk()
       const s = e.summary || {}
       const msg = `QA ${e.stopped ? '중단' : '완료'} — Pass ${s.Pass || 0} · Fail ${s.Fail || 0} · Blocked ${s.Blocked || 0}`
-        + (s.regression ? ` · 회귀 ${s.regression}` : '') + (s.fixed ? ` · 수정 확인 ${s.fixed}` : '')
+        + (s.regression ? ` · 재실패 ${s.regression}` : '') + (s.fixed ? ` · 수정 확인 ${s.fixed}` : '')
       showToast(e.error ? `${msg} — ${e.error}` : msg, !!(s.Fail || s.regression || e.error))
       refreshQaAutomation()
       openQaResults(e.runId)
@@ -1516,15 +1516,15 @@ function renderQaResults() {
     tagEl.title = tf.map(a => `${a.tag}: ${a.ids.join(', ')}`).join('\n')
   }
   if (run.live) {
-    // 실행 중: 끝난 항목 수와 지금 도는 항목. 회귀·수정 확인은 실행이 끝나야 계산된다
+    // 실행 중: 끝난 항목 수와 지금 도는 항목. 재실패·수정 확인은 실행이 끝나야 계산된다
     const doneN = run.items.filter(it => it.status !== 'To do' && it.status !== QA_RUNNING).length
     setText('qaResultHead', `진행 중 ${doneN}/${run.items.length} — Pass ${s.Pass || 0} · Fail ${s.Fail || 0} · Blocked ${s.Blocked || 0}`
       + ` · Skipped ${s.Skipped || 0} · 진행 중 ${s[QA_RUNNING] || 0} · 남음 ${s['To do'] || 0}`
-      + ' · 회귀·수정 확인·Jira 등록은 실행이 끝나면 볼 수 있습니다')
+      + ' · 재실패·수정 확인·Jira 등록은 실행이 끝나면 볼 수 있습니다')
   } else {
     setText('qaResultHead', `${run.app?.name} ${run.app?.variantName} · ${build}${upd} · ${scope} · ${run.checklist || ''} — `
       + `Pass ${s.Pass || 0} · Fail ${s.Fail || 0} · Blocked ${s.Blocked || 0} · Skipped ${s.Skipped || 0} · To do ${s['To do'] || 0}`
-      + ` · 회귀 ${s.regression || 0} · 수정 확인 ${s.fixed || 0} · 미해결 ${s.still || 0}${run.stopped ? ' · 중단됨' : ''}${run.error ? ` · ${run.error}` : ''}`)
+      + ` · 재실패 ${s.regression || 0} · 수정 확인 ${s.fixed || 0} · 미해결 ${s.still || 0}${run.stopped ? ' · 중단됨' : ''}${run.error ? ` · ${run.error}` : ''}`)
   }
 
   const show = document.getElementById('qaResultShow')?.value || ''
@@ -1649,7 +1649,7 @@ function renderQaChecklist() {
     const t = qaEl2('td', '', it.title)
     t.title = [it.pre && `사전 조건: ${it.pre}`, it.steps && `절차: ${it.steps}`, it.expected && `기대 결과: ${it.expected}`].filter(Boolean).join('\n\n')
     tr.append(t)
-    // 기준표는 중요도 대신 등급(필수/회귀/전체)을 쓴다. 옛 형식(중요도·★)은 그 값을 보여 준다
+    // 기준표는 중요도 대신 등급(필수/필요시)을 쓴다. 옛 형식(중요도·★)은 그 값을 보여 준다
     tr.append(qaEl2('td', '', it.grade || it.priorityText || (it.priority ?? '')))
     const sc = scMap.get(it.id)
     tr.append(qaEl2('td', '', sc ? { auto: '자동', semi: '반자동', manual: '수동' }[sc.mode] + (sc.update ? ` · 업데이트 ${sc.update}` : '') : '없음'))

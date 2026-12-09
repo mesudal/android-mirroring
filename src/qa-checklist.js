@@ -27,6 +27,7 @@ const COLUMN_KEYWORDS = [
   ['humanTask', [/사람이\s*할\s*일/]],
   ['tags', [/기능\s*태그/, /^태그$/, /^tags?$/i]],
   ['grade', [/^등급$/, /^grade$/i]],
+  ['apps', [/^적용\s*앱$/]],
   ['title', [/테스트\s*항목/, /확인\s*항목/, /시험\s*항목/, /테스트\s*내용/, /^항목$/, /^제목$/, /title/i, /항목/]],
 ]
 const FILL_DOWN = ['major', 'minor', 'sub']
@@ -36,6 +37,8 @@ const FILL_DOWN = ['major', 'minor', 'sub']
 // 열 이름이 곧 앱 식별자이고, qa-apps.js 타입의 sheetColumn 과 맞춘다.
 const TARGET_HEADER_RE = /^(aos|ios)\s+\S/i
 const CHECKED_RE = /^(true|1|o|y|yes|v|✓|✔|☑|체크)$/i
+// 2026-12-09 부터 기준표는 이 6열 대신 "적용 앱" 한 칸(드롭다운 여러 항목 선택)이다.
+// 구글 시트는 여러 항목을 "AOS 무료, iOS 무료" 처럼 쉼표로 이어 내보낸다. 두 형식 다 읽는다.
 const normTarget = s => clean(s).replace(/\s+/g, ' ').replace(/^aos\b/i, 'AOS').replace(/^ios\b/i, 'iOS')
 
 // 원본 탭 형식(플랫폼 한 칸 + 타입 한 칸) → 적용 대상 목록. 판단할 수 없으면 null (거르지 않는다).
@@ -53,6 +56,16 @@ function targetsFromLegacy(platform, type) {
   else kinds = [/무료/.test(t) && '무료', /단체|사용자/.test(t) && '단체 사용자'].filter(Boolean)
   if (!plats.length || !kinds.length) return null
   return plats.flatMap(pl => kinds.map(k => `${pl} ${k}`))
+}
+
+// "적용 앱" 칸 → 적용 대상 목록. 앱 이름 모양(AOS …/iOS …)이 아닌 조각은 버린다.
+function targetsFromCell(text) {
+  const out = []
+  for (const part of clean(text).split(/[,;\n]+/)) {
+    const t = normTarget(part)
+    if (TARGET_HEADER_RE.test(t) && !out.includes(t)) out.push(t)
+  }
+  return out
 }
 
 // 항목이 이 앱(적용 체크 열 이름)에 해당하는지. true / false, 판단할 정보가 없으면 null.
@@ -148,7 +161,9 @@ function parseChecklist(csvText, { name = '' } = {}) {
     const priorityNum = Number((/\d+/.exec(priorityText) || [])[0])
     const targets = targetCols.length
       ? targetCols.filter(c => CHECKED_RE.test(clean(row[c.i]))).map(c => c.name)
-      : targetsFromLegacy(get('platform'), get('type'))
+      : columns.apps !== undefined
+        ? targetsFromCell(get('apps'))
+        : targetsFromLegacy(get('platform'), get('type'))
     items.push({
       id,
       order: items.length,
@@ -165,10 +180,10 @@ function parseChecklist(csvText, { name = '' } = {}) {
       type: get('type'),
       note: get('note'),
       targets,                       // ['AOS 무료', 'iOS 단체 사용자', …] 또는 null(알 수 없음)
-      execMode: get('execMode'),     // 자동 / 개입 / 사람 판정 / 수동 / 해당 없음 (AOS)
+      execMode: get('execMode'),     // 자동 / 조작필요 / 조작만 자동 / 수동 / 해당 없음 (AOS)
       humanTask: get('humanTask'),
       tags: splitTags(get('tags')),  // 기능 태그 (비어 있으면 itemTags() 가 대분류·중분류를 쓴다)
-      grade: get('grade'),           // 필수 / 회귀 / 전체
+      grade: get('grade'),           // 필수 / 필요시 (옛 낱말 회귀 / 전체)
     })
   }
   if (!items.length) return { ok: false, message: '가져올 항목이 없습니다' }
@@ -195,29 +210,31 @@ function itemTags(item) {
   return [item?.major, item?.minor].map(clean).filter(Boolean)
 }
 
-// 등급 칸 → 'smoke'(필수: 업데이트마다 늘 돈다) | 'regression' | 'full' | ''
+// 등급 칸 → 'smoke'(필수: 업데이트마다 늘 돈다) | 'regression'(필요시: 관련 기능이 바뀌었을 때) | 'full' | ''
+// 시트 낱말은 필수 / 필요시 (2026-12-09 에 "회귀" → "필요시" 로 바꿨다). 옛 시트·CSV 를 위해 옛 낱말도 읽는다.
 function gradeKind(item) {
   const g = clean(item?.grade).toLowerCase()
   if (!g) return ''
   if (/필수|smoke|핵심/.test(g)) return 'smoke'
-  if (/회귀|regression/.test(g)) return 'regression'
+  if (/필요\s*시|회귀|regression/.test(g)) return 'regression'
   if (/전체|full/.test(g)) return 'full'
   return ''
 }
 
 // 실행 방식 열 값 → 'auto' | 'intervene' | 'judge' | 'manual' | 'na' | '' (비어 있거나 모름)
+// 시트 낱말: 자동 / 조작필요(옛 "개입") / 조작만 자동(옛 "사람 판정") / 수동 / 해당 없음
 function execKind(item) {
   const m = clean(item?.execMode).replace(/\s+/g, '')
   if (!m) return ''
   if (/해당없음/.test(m)) return 'na'
-  if (/사람판정/.test(m)) return 'judge'
-  if (/개입/.test(m)) return 'intervene'
+  if (/조작만자동|사람판정/.test(m)) return 'judge'
+  if (/조작필요|개입/.test(m)) return 'intervene'
   if (/수동/.test(m)) return 'manual'
   if (/자동/.test(m)) return 'auto'
   return ''
 }
 
-module.exports = { ID_RE, parseCsv, mapColumns, parseChecklist, isIosOnly, targetsFromLegacy, appliesTo, execKind, splitTags, itemTags, gradeKind }
+module.exports = { ID_RE, parseCsv, mapColumns, parseChecklist, isIosOnly, targetsFromLegacy, targetsFromCell, appliesTo, execKind, splitTags, itemTags, gradeKind }
 
 // ── 자가진단 ────────────────────────────────────────────────────
 if (require.main === module) {
@@ -300,6 +317,31 @@ if (require.main === module) {
   assert.strictEqual(isIosOnly(m3), false)
   assert.strictEqual(m1.priority, 5)
 
+  // 지금 기준표 형식: 적용 앱 한 칸(여러 항목, 쉼표) + 결과 칸 + 적용 메모
+  const ONE = [
+    'ID,대분류,중분류,테스트 항목,사전 조건,테스트 절차,기대 결과,등급,적용 앱,결과 (담당자1),결과 (담당자2),버그 내용 / 메모,적용 메모,실행 방식 (AOS),사람이 할 일,기능 태그',
+    'ZRT_AAA_001,A. 앱 실행,AA. 권한,전화번호 수집 동의,앱 최초 설치,1. 앱 첫 실행,동의 화면,필수,"AOS 무료, AOS 단체 사용자",To do,To do,,iOS 는 수집 안 함,자동,,',
+    'ZRT_FAA_002,F. 기타,FA. 관리자,긴급알림 확인,,,,필요시,"aos  단체 관리자,iOS 단체 관리자, 메모",Pass,,,,조작만 자동,,',
+    'ZRT_IDA_002,I. 기타,ID. iOS,iOS 전용,,,,필요시,iOS 무료,,,,,해당 없음,,',
+    'ZRT_ZZZ_001,Z. 기타,ZZ. 빈칸,적용 앱 빈칸,,,,필요시,,,,,,자동,,',
+  ].join('\n')
+  const o = parseChecklist(ONE)
+  assert.ok(o.ok, o.message)
+  assert.strictEqual(o.columns.apps, 8, '"적용 앱" 열')
+  assert.strictEqual(o.columns.targets, undefined, '결과·메모 열을 적용 체크로 읽지 않는다')
+  assert.strictEqual(o.columns.title, 3, '"적용 앱" 이 제목 열을 먹지 않는다')
+  const [o1, o2, o3, o4] = o.items
+  assert.deepStrictEqual(o1.targets, ['AOS 무료', 'AOS 단체 사용자'])
+  assert.deepStrictEqual(o2.targets, ['AOS 단체 관리자', 'iOS 단체 관리자'], '공백·대소문자 느슨하게, 앱 이름 아닌 조각은 버림')
+  assert.deepStrictEqual(o4.targets, [], '빈칸은 어느 앱도 아님 (체크가 하나도 없는 것과 같다)')
+  assert.strictEqual(appliesTo(o1, 'AOS 단체 사용자'), true)
+  assert.strictEqual(appliesTo(o1, 'AOS 단체 관리자'), false)
+  assert.strictEqual(isIosOnly(o3), true)
+  assert.strictEqual(gradeKind(o1), 'smoke')
+  assert.strictEqual(gradeKind(o2), 'regression')
+  assert.deepStrictEqual(o.items.map(execKind), ['auto', 'judge', 'na', 'auto'])
+  assert.deepStrictEqual(targetsFromCell('AOS 무료;\niOS 무료, AOS 무료'), ['AOS 무료', 'iOS 무료'], '세미콜론·줄바꿈, 중복 제거')
+
   // 기능 태그 · 등급
   const TAGGED = parseChecklist([
     'ID,대분류,중분류,테스트 항목,기대 결과,기능 태그,등급',
@@ -312,6 +354,10 @@ if (require.main === module) {
   assert.deepStrictEqual(itemTags(t1), ['공지사항', '앱 실행', '팝업'])
   assert.deepStrictEqual(itemTags(t2), ['A. 앱 실행', 'AA. 권한'], '태그가 비면 대분류·중분류')
   assert.deepStrictEqual([gradeKind(t1), gradeKind(t2), gradeKind({ grade: '' })], ['smoke', 'regression', ''])
+  assert.strictEqual(gradeKind({ grade: '필요시' }), 'regression', '새 낱말 "필요시"')
+  assert.strictEqual(gradeKind({ grade: '필요 시' }), 'regression')
+  assert.deepStrictEqual(['조작필요', '조작 필요', '조작만 자동', '자동'].map(execMode => execKind({ execMode })),
+    ['intervene', 'intervene', 'judge', 'auto'], '새 실행 방식 낱말 ("조작만 자동" 이 "자동" 으로 읽히지 않게)')
   assert.deepStrictEqual(splitTags('a, b\nb ; c'), ['a', 'b', 'c'], '중복 제거')
 
   // 머리글이 없어도 ID 열만으로 읽는다 (경고)

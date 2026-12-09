@@ -8,7 +8,7 @@ const QA_APPS = [
     id: 'zerotalk',
     name: '제로톡',
     variants: [
-      // sheetColumn = QA 기준표의 적용 체크 열 이름. 체크리스트 항목이 이 타입에 해당하는지를 이 열로 본다.
+      // sheetColumn = QA 기준표 "적용 앱" 칸에 쓰는 앱 이름(예전 형식에서는 적용 체크 열 이름). 체크리스트 항목이 이 타입에 해당하는지를 이 열로 본다.
       { id: 'free', name: '무료용', pkg: 'net.zerotalk.free', sheetColumn: 'AOS 무료' },
       { id: 'user', name: '단체용 사용자', pkg: 'net.zerotalk.user', sheetColumn: 'AOS 단체 사용자' },
       { id: 'admin', name: '단체용 관리자', pkg: 'net.zerotalk.admin', sheetColumn: 'AOS 단체 관리자' },
