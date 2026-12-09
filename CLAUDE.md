@@ -70,7 +70,7 @@ renderer: WebSocket → WebCodecs VideoDecoder → <canvas>
 
 ### 2. 입력 주입 (터치 / 키 / 텍스트)
 
-렌더러가 JSON 으로 WS 에 보내면 브리지가 scrcpy 제어 패킷으로 바꿔 쓴다 (`injectTouch` 32B / `injectKeycode` 14B / `uhidInput` / `injectText`). 화면 전원은 scrcpy `TYPE_SET_DISPLAY_POWER(10)` 으로 제어하며, 화면을 끈 채 입력을 계속 받고 미러링 종료 시 다시 켠다.
+렌더러가 JSON 으로 WS 에 보내면 브리지가 scrcpy 제어 패킷으로 바꿔 쓴다 (`injectTouch` 32B / `injectKeycode` 14B / `uhidInput` / `injectText`). 화면 전원은 scrcpy `TYPE_SET_DISPLAY_POWER(10)` 으로 제어하며, 화면을 끈 채 입력을 계속 받고 미러링 종료 시 다시 켠다. **미러링을 시작하면 기본으로 스마트폰 화면을 끈다** — 첫 `meta` 를 받을 때 렌더러 `turnScreenOffOnStart()` 가 한 번 보내고(세션마다 `screenOffApplied` 로 한 번만), 필요하면 왼쪽 [화면 켜기]로 켠다.
 
 - **좌표는 렌더러에서 기기 픽셀로 환산해서 보낸다.** `sendTouchEvent()` 가 letterbox/pillarbox 여백과 보기 회전을 빼고 역산하므로, 캔버스 크기 로직을 건드리면 터치 정확도가 같이 깨진다.
 - **키보드는 UHID 가 기본, 클립보드가 폴백이다.** 브리지가 시작 시 `/dev/uhid` 접근 가능 여부로 판정해(`keyboardMode`) WS 메시지로 렌더러에 알려준다. 서버 로그에 UHID 오류가 뒤늦게 보이면 런타임에 클립보드로 되돌린다.
