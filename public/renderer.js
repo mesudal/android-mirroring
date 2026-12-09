@@ -9,6 +9,7 @@ function createDeviceState(slot) {
     mirroring: false,
     recording: false,
     screenOff: false,
+    screenOffApplied: false,   // 이번 미러링에서 시작 시 화면 끄기를 했는지
     viewBrightness: 100,
     recordBusy: false,
     timerInterval: null,
@@ -2374,6 +2375,7 @@ function setupCanvasEvents(canvas, input) {
 function resetPhoneScreen() {
   updateMirrorToggle()   // 미러링이 끝나는 모든 경로가 이 함수를 지난다
   activeDevice.screenOff = false
+  activeDevice.screenOffApplied = false
   activeDevice.viewBrightness = 100
   updateDeviceScreenButton(activeDevice)
   const brightness = slotElement(activeDevice, 'screenBrightness')
@@ -2395,6 +2397,22 @@ function updateDeviceScreenButton(device) {
   button.setAttribute('aria-pressed', String(device.screenOff))
   button.title = device.screenOff ? '스마트폰 화면 켜기' : '스마트폰 화면 끄기'
   button.innerHTML = `<i class="ti ${device.screenOff ? 'ti-device-mobile-off' : 'ti-device-mobile'}"></i><span>${device.screenOff ? '화면 켜기' : '화면 끄기'}</span>`
+}
+
+// 미러링을 시작하면 기본으로 스마트폰 화면을 끈다 (scrcpy SET_DISPLAY_POWER — 기기는 깨어 있어
+// 미러링·입력·QA 덤프는 그대로 된다). 미러링을 끝내면 브리지가 다시 켠다.
+function turnScreenOffOnStart(device) {
+  device.screenOffApplied = true
+  if (device.screenOff || !mirrorWs || mirrorWs.readyState !== WebSocket.OPEN) return false
+  try {
+    mirrorWs.send(JSON.stringify({ type: 'screenPower', on: false }))
+    device.screenOff = true
+    updateDeviceScreenButton(device)
+    return true
+  } catch (error) {
+    logMirror('시작 시 화면 끄기 실패: ' + error.message)
+    return false
+  }
 }
 
 function toggleDeviceScreen() {
@@ -3325,7 +3343,10 @@ function connectMirrorWs(canvas, wsPort, session) {
             initDecoder(canvas, msg.width, msg.height)
             const resolution = slotElement(device, 'slotActivity')
             if (resolution) resolution.title = `${msg.width}×${msg.height}`
-            showToast(`미러링 중 — ${msg.width}×${msg.height}`)
+            // 기본은 스마트폰 화면을 꺼 둔다(미러링·조작은 그대로). 필요하면 왼쪽 [화면 켜기].
+            // meta 는 세션마다 한 번 오지만, 늦게 붙은 WS 에 다시 올 수 있어 플래그로 한 번만 끈다.
+            const autoOff = !device.screenOffApplied && turnScreenOffOnStart(device)
+            showToast(`미러링 중 — ${msg.width}×${msg.height}${autoOff ? ' · 스마트폰 화면은 꺼 둠 (왼쪽 [화면 켜기])' : ''}`)
           } else if (msg.type === 'keyboardMode') {
             keyboardMode = msg.mode
             logMirror(`키보드 모드: ${msg.mode}`)
@@ -3413,6 +3434,7 @@ async function startMirror() {
 
   const session = ++device.mirrorSession
   device.mirroring = true
+  device.screenOffApplied = false   // 이번 세션도 시작하면 화면을 한 번 끈다
   withActiveDevice(device, updateMirrorToggle)   // 시작은 오래 걸리므로 버튼부터 바로 뒤집는다
   const canvas = getMirrorCanvas()
   if (!canvas) { device.mirroring = false; return }

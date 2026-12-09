@@ -1,6 +1,6 @@
 {
   "name": "droidbridge",
-  "version": "1.2.30",
+  "version": "1.2.31",
   "description": "Android control center powered by scrcpy",
   "main": "src/main.js",
   "scripts": {
