@@ -109,7 +109,8 @@ try { fs.writeFileSync(MIRROR_LOG, '') } catch { }
 // 미러링 로그 채널. 화면 패널과 로그 파일 양쪽으로 보낸다.
 function logMirror(msg, serial = null) {
   mainWindow?.webContents.send('mirror:log', msg, serial)
-  try { fs.appendFileSync(MIRROR_LOG, `${new Date().toISOString()} ${msg}\n`) } catch { }
+  // 기기 여러 대를 동시에 미러링하면 줄이 섞인다 — 파일에는 어느 기기 줄인지 시리얼을 붙인다
+  try { fs.appendFileSync(MIRROR_LOG, `${new Date().toISOString()} ${serial ? `[${serial}] ` : ''}${msg}\n`) } catch { }
 }
 
 function sendUpdateStatus(status) {
@@ -717,10 +718,10 @@ ipcMain.handle('adb:disconnect', async (_, target) => {
 })
 
 // ── 미러링 IPC (MirrorBridge 사용) ────────────────────────────
-ipcMain.handle('mirror:start', async (_, { serial, maxSize, videoBitrate, fps }) => {
+ipcMain.handle('mirror:start', async (_, { serial, maxSize, videoBitrate, fps, screenOff }) => {
   try {
     adbPath = resolveBin(adbBin) // 재탐색 (setup 이후 변경 대응)
-    await getMirror(serial).start({ serial, maxSize, videoBitrate, fps })
+    await getMirror(serial).start({ serial, maxSize, videoBitrate, fps, screenOff: !!screenOff })
     if (!clipboardPollTimer) startDesktopClipboardSync()
     return { ok: true }
   } catch (e) {

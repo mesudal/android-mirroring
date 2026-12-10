@@ -227,10 +227,15 @@ class MirrorBridge {
   }
 
   // ── 메인 시작 ────────────────────────────────────────────────
-  async start({ serial, maxSize, videoBitrate, fps }) {
+  // screenOff: 연결되면 스마트폰 화면(패널)을 끈다 — 미러링·입력은 그대로 (기본 켬, 렌더러가 넘김)
+  async start({ serial, maxSize, videoBitrate, fps, screenOff = false }) {
     if (this.running) await this.stop()
     this.serial = serial
     this.running = true
+    // USB 가 끊겨 세션이 저절로 끝나면 stop() 을 거치지 않아 지난 세션의 meta 가 남는다.
+    // 그대로 두면 새 WS 가 붙자마자 옛 meta 를 받아 렌더러가 "연결됐다"고 착각한다.
+    this._metaJson = null
+    this._modeJson = null
 
     try {
       // ─ 기존 좀비 scrcpy 프로세스 제거 (이전 세션 찌꺼기가 소켓을 점거하는 문제 방지)
@@ -260,6 +265,12 @@ class MirrorBridge {
         ver = ver || FALLBACK_VER
       }
 
+      // 잠자는 기기는 화면이 검게 나온다 — 깨우고, 보안 잠금(PIN·패턴)이 없으면 잠금화면도 걷는다.
+      // 보안 잠금이 있으면 dismiss-keyguard 가 입력 화면을 띄우므로 미러링 화면에서 직접 푼다.
+      this.log('STEP 3-2: 화면 깨우기 · 잠금화면 해제...')
+      await this.adb(['-s', serial, 'shell', 'input keyevent 224; wm dismiss-keyguard']).catch(e =>
+        this.log('화면 깨우기 실패(계속 진행): ' + e.message))
+
       this.log('STEP 4: adb forward...')
       const forwardOut = await this.adb(['-s', serial, 'forward', 'tcp:0', 'localabstract:scrcpy'])
       this.forwardPort = parseInt(forwardOut.trim(), 10)
@@ -281,6 +292,12 @@ class MirrorBridge {
       // 늦게 붙는 WS 클라이언트를 위해 캐시해 둔다 (_metaJson 과 같은 방식).
       this._modeJson = JSON.stringify({ type: 'keyboardMode', mode: this.keyboardMode })
       this._wsSend(this._modeJson)
+
+      // 화면 끄기는 제어 소켓이 붙은 뒤 여기서 한다. 렌더러가 meta 를 받을 때 보내면
+      // 옛 세션 meta 에 반응해 닫힌 소켓으로 보내고 조용히 버려지는 일이 있었다.
+      if (screenOff && this.setScreenPower(false)) {
+        this._wsSend(JSON.stringify({ type: 'screenState', off: true }))
+      }
 
       this.log('STEP 8: 스트리밍 시작!')
     } catch (e) {
@@ -309,6 +326,11 @@ class MirrorBridge {
       'video_codec=h264',
       'audio=false',
       'cleanup=true',
+      // 미러링 중에는 기기가 화면 꺼짐 시간으로 잠들지 않게 한다(USB 연결 중에만, 끝나면 scrcpy 가 원래 설정으로 되돌림).
+      // 패널을 끈 채(SET_DISPLAY_POWER) 두면 기기는 화면이 켜진 줄 알아 꺼짐 시간이 그대로 흐르고,
+      // 시간이 지나면 잠들어 잠금화면으로 돌아간다 — 실제로 그렇게 미러링이 검게 됐다.
+      'stay_awake=true',
+      'power_on=true',
     ]
 
     this.log('server args: ' + args.slice(5).join(' '))
@@ -750,7 +772,11 @@ class MirrorBridge {
   }
 
   setScreenPower(on) {
-    if (!this.controlSock || this.controlSock.destroyed || typeof on !== 'boolean') return false
+    if (typeof on !== 'boolean') return false
+    if (!this.controlSock || this.controlSock.destroyed) {
+      this.log(`기기 화면 ${on ? '켜기' : '끄기'} 요청 무시 — 제어 소켓이 없음`)
+      return false
+    }
     try {
       this.controlSock.write(Buffer.from([10, on ? 1 : 0])) // TYPE_SET_DISPLAY_POWER
       this.screenOff = !on

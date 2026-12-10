@@ -9,7 +9,9 @@ function createDeviceState(slot) {
     mirroring: false,
     recording: false,
     screenOff: false,
-    screenOffApplied: false,   // 이번 미러링에서 시작 시 화면 끄기를 했는지
+    reconnectToken: 0,         // 자동 재연결 예약 번호 — 사용자가 멈추거나 새로 예약하면 바뀌어 옛 예약이 멈춘다
+    reconnectAttempts: 0,      // 끊긴 뒤 다시 시작한 횟수 (미러링이 제대로 붙으면 0)
+    reconnectPending: false,   // 기기가 돌아오기를 기다리는 중
     viewBrightness: 100,
     recordBusy: false,
     timerInterval: null,
@@ -2375,7 +2377,6 @@ function setupCanvasEvents(canvas, input) {
 function resetPhoneScreen() {
   updateMirrorToggle()   // 미러링이 끝나는 모든 경로가 이 함수를 지난다
   activeDevice.screenOff = false
-  activeDevice.screenOffApplied = false
   activeDevice.viewBrightness = 100
   updateDeviceScreenButton(activeDevice)
   const brightness = slotElement(activeDevice, 'screenBrightness')
@@ -2399,20 +2400,67 @@ function updateDeviceScreenButton(device) {
   button.innerHTML = `<i class="ti ${device.screenOff ? 'ti-device-mobile-off' : 'ti-device-mobile'}"></i><span>${device.screenOff ? '화면 켜기' : '화면 끄기'}</span>`
 }
 
-// 미러링을 시작하면 기본으로 스마트폰 화면을 끈다 (scrcpy SET_DISPLAY_POWER — 기기는 깨어 있어
-// 미러링·입력·QA 덤프는 그대로 된다). 미러링을 끝내면 브리지가 다시 켠다.
-function turnScreenOffOnStart(device) {
-  device.screenOffApplied = true
-  if (device.screenOff || !mirrorWs || mirrorWs.readyState !== WebSocket.OPEN) return false
-  try {
-    mirrorWs.send(JSON.stringify({ type: 'screenPower', on: false }))
-    device.screenOff = true
-    updateDeviceScreenButton(device)
-    return true
-  } catch (error) {
-    logMirror('시작 시 화면 끄기 실패: ' + error.message)
-    return false
+// ── 미러링 자동 재연결 ──────────────────────────────────────────
+// USB 가 잠깐 끊기면(전원 부족·케이블·허브) 기기 쪽 서버가 죽어 미러링이 꺼진 채 남는다.
+// 사용자가 멈춘 게 아니면 기기가 다시 잡히는지 2초마다 보고, 잡히면 미러링(과 LogCat)을 다시 시작한다.
+const RECONNECT_POLL_MS = 2000
+const RECONNECT_WAIT_MS = 60000     // 이 시간 안에 기기가 안 돌아오면 포기
+const RECONNECT_MAX_RESTARTS = 5    // 붙자마자 다시 끊기기를 반복하면 이 횟수에서 멈춘다
+
+function scheduleMirrorReconnect(device, reason) {
+  const serial = device.serial
+  // 서버 종료 신호와 WS 닫힘이 한 번의 끊김에 둘 다 올 수 있다 — 이미 기다리는 중이면 하나로 친다
+  if (!serial || device.reconnectPending) return
+  const token = ++device.reconnectToken
+  if (++device.reconnectAttempts > RECONNECT_MAX_RESTARTS) {
+    withActiveDevice(device, () => {
+      mirrorLog(`미러링이 ${RECONNECT_MAX_RESTARTS}번 연달아 끊겨 자동 재연결을 멈춥니다 — USB 케이블·포트를 확인해 주세요`)
+      showToast(`${device.model || serial} 미러링이 계속 끊깁니다 — USB 케이블·포트를 확인해 주세요`, true)
+    })
+    device.reconnectAttempts = 0
+    return
   }
+  const deadline = Date.now() + RECONNECT_WAIT_MS
+  device.reconnectPending = true
+  withActiveDevice(device, () => {
+    mirrorLog(`미러링 끊김(${reason}) — 기기가 다시 잡히면 자동으로 다시 연결합니다`)
+    showToast(`${device.model || serial} 미러링이 끊겨 다시 연결하는 중…`)
+    const message = slotElement(device, 'phoneMsg')
+    if (message) { message.textContent = '연결이 끊겨 다시 연결하는 중…'; message.style.display = '' }
+  })
+  const tick = async () => {
+    // 사용자가 멈췄거나 다른 기기를 골랐거나 이미 다시 붙었으면 그만
+    const stale = () => token !== device.reconnectToken || device.serial !== serial || device.mirroring
+    if (stale()) { if (token === device.reconnectToken) device.reconnectPending = false; return }
+    const list = await window.db.getDevices().catch(() => [])
+    if (stale()) { if (token === device.reconnectToken) device.reconnectPending = false; return }
+    if (list.some(d => d.serial === serial)) {
+      device.reconnectPending = false
+      withActiveDevice(device, () => {
+        mirrorLog('기기가 다시 잡힘 — 미러링을 다시 시작합니다')
+        startMirror()
+        if (!state.logcatRunning) toggleLogcat()
+      })
+      return
+    }
+    if (Date.now() > deadline) {
+      withActiveDevice(device, () => {
+        mirrorLog(`기기가 ${RECONNECT_WAIT_MS / 1000}초 안에 다시 잡히지 않아 자동 재연결을 멈춥니다`)
+        showToast(`${device.model || serial} 이(가) 다시 잡히지 않습니다 — USB 연결을 확인해 주세요`, true)
+      })
+      device.reconnectPending = false
+      device.reconnectAttempts = 0
+      return
+    }
+    setTimeout(tick, RECONNECT_POLL_MS)
+  }
+  setTimeout(tick, RECONNECT_POLL_MS)
+}
+
+function cancelMirrorReconnect(device) {
+  device.reconnectToken++
+  device.reconnectPending = false
+  device.reconnectAttempts = 0
 }
 
 function toggleDeviceScreen() {
@@ -3343,10 +3391,12 @@ function connectMirrorWs(canvas, wsPort, session) {
             initDecoder(canvas, msg.width, msg.height)
             const resolution = slotElement(device, 'slotActivity')
             if (resolution) resolution.title = `${msg.width}×${msg.height}`
-            // 기본은 스마트폰 화면을 꺼 둔다(미러링·조작은 그대로). 필요하면 왼쪽 [화면 켜기].
-            // meta 는 세션마다 한 번 오지만, 늦게 붙은 WS 에 다시 올 수 있어 플래그로 한 번만 끈다.
-            const autoOff = !device.screenOffApplied && turnScreenOffOnStart(device)
-            showToast(`미러링 중 — ${msg.width}×${msg.height}${autoOff ? ' · 스마트폰 화면은 꺼 둠 (왼쪽 [화면 켜기])' : ''}`)
+            showToast(`미러링 중 — ${msg.width}×${msg.height}`)
+          } else if (msg.type === 'screenState') {
+            // 브리지가 연결 직후 스마트폰 화면(패널)을 껐다 — 미러링·조작은 그대로. 켜려면 왼쪽 [화면 켜기].
+            device.screenOff = !!msg.off
+            updateDeviceScreenButton(device)
+            if (msg.off) showToast('스마트폰 화면은 꺼 둠 — 필요하면 왼쪽 [화면 켜기]')
           } else if (msg.type === 'keyboardMode') {
             keyboardMode = msg.mode
             logMirror(`키보드 모드: ${msg.mode}`)
@@ -3366,7 +3416,8 @@ function connectMirrorWs(canvas, wsPort, session) {
             stopDecoder()
             resetPhoneScreen()
             state.mirroring = false
-            showToast('미러링이 종료되었습니다')
+            // 사용자가 멈춘 게 아니다(그 경우는 세션 번호가 바뀌어 여기 안 온다) — 기기가 돌아오면 다시 붙인다
+            scheduleMirrorReconnect(device, msg.error || '서버 종료')
           }
         } catch (err) { logMirror('JSON 파싱 오류: ' + err.message) }
       } else {
@@ -3405,6 +3456,7 @@ function connectMirrorWs(canvas, wsPort, session) {
       resetPhoneScreen()
       window.db.stopMirror(device.serial).catch(error =>
         withActiveDevice(device, () => mirrorLog('미러링 정리 실패: ' + (error.message || String(error)))))
+      scheduleMirrorReconnect(device, 'WS 닫힘')
     })
   }
 
@@ -3434,7 +3486,6 @@ async function startMirror() {
 
   const session = ++device.mirrorSession
   device.mirroring = true
-  device.screenOffApplied = false   // 이번 세션도 시작하면 화면을 한 번 끈다
   withActiveDevice(device, updateMirrorToggle)   // 시작은 오래 걸리므로 버튼부터 바로 뒤집는다
   const canvas = getMirrorCanvas()
   if (!canvas) { device.mirroring = false; return }
@@ -3454,6 +3505,7 @@ async function startMirror() {
       videoBitrate: bitrate,
       maxSize: device.maxSize || 0,
       fps,
+      screenOff: true,   // 기본은 스마트폰 화면을 꺼 둔다 — 브리지가 제어 소켓이 붙은 뒤 끈다
     })
   } catch (error) {
     r = { ok: false, message: error.message || String(error) }
@@ -3466,10 +3518,14 @@ async function startMirror() {
     window.db.stopMirror(device.serial).catch(error =>
       withActiveDevice(device, () => mirrorLog('미러링 정리 실패: ' + (error.message || String(error)))))
     if (logEl) logEl.textContent += '\n[ERROR] ' + (r.message || '알 수 없는 오류') + '\n'
-    showToast('미러링 실패 — 로그 패널 확인', true)
     withActiveDevice(device, updateMirrorToggle)
+    // 자동 재연결 중이었으면(기기가 막 돌아와 아직 준비가 덜 됐을 수 있다) 다시 예약한다
+    if (device.reconnectAttempts > 0) { scheduleMirrorReconnect(device, r.message || '시작 실패'); return }
+    showToast('미러링 실패 — 로그 패널 확인', true)
     return
   }
+  // 붙었다 — 자동 재연결 횟수는 해당 세션이 다시 끊길 때부터 다시 센다
+  setTimeout(() => { if (device.mirroring && session === device.mirrorSession) device.reconnectAttempts = 0 }, 30000)
 
   withActiveDevice(device, () => {
     setText('statusText', '미러링 중', 'var(--accent2)')
@@ -3480,6 +3536,7 @@ async function startMirror() {
 async function stopMirror() {
   const device = activeDevice
   const serial = device.serial
+  cancelMirrorReconnect(device)
   withActiveDevice(device, () => {
     device.mirrorSession++
     stopDecoder()
@@ -3507,6 +3564,7 @@ function toggleConnection() {
 
 async function disconnectDevice() {
   const device = activeDevice
+  cancelMirrorReconnect(device)   // 끊김 뒤 재연결을 기다리던 중이어도 사용자가 해제하면 멈춘다
   const name = device.model || device.serial
   if (device.recording) await withActiveDevice(device, () => finishRecording())
   if (device.mirroring) await withActiveDevice(device, () => stopMirror())
