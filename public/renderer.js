@@ -1129,7 +1129,43 @@ function qaRunOptions() {
   }
 }
 
-function onQaRunOptionChange() { previewQaRun() }
+function selectQaRunMode(mode) {
+  const scope = document.getElementById('qaRunScope')
+  const update = document.getElementById('qaRunUpdate')
+  if (!scope || !update) return
+  const settings = {
+    all: { scope: 'all', update: false },
+    custom: { scope: 'custom', update: false },
+    update: { scope: 'all', update: true },
+    failed: { scope: 'failed', update: false },
+  }[mode]
+  if (!settings) return
+  scope.value = settings.scope
+  update.checked = settings.update
+  onQaRunOptionChange()
+  if (mode === 'custom' && !qaAuto.picked.size) openQaChecklist()
+}
+
+function syncQaRunMode() {
+  const scope = document.getElementById('qaRunScope')?.value || 'default'
+  const update = !!document.getElementById('qaRunUpdate')?.checked
+  const mode = update && scope === 'all' ? 'update'
+    : scope === 'all' ? 'all'
+      : scope === 'custom' ? 'custom'
+        : scope === 'failed' ? 'failed' : ''
+  document.querySelectorAll('.qa-run-mode').forEach(button => {
+    const active = button.dataset.qaMode === mode
+    button.classList.toggle('active', active)
+    button.setAttribute('aria-pressed', String(active))
+  })
+  const picked = document.getElementById('qaRunPicked')
+  if (picked) picked.hidden = scope !== 'custom'
+}
+
+function onQaRunOptionChange() {
+  syncQaRunMode()
+  return previewQaRun()
+}
 
 // 이번 범위에 몇 항목이 드는지 미리 보여 준다
 async function previewQaRun() {
@@ -1194,7 +1230,7 @@ async function importQaRound() {
   const scope = document.getElementById('qaRunScope')
   if (scope) scope.value = 'custom'
   renderQaRoundInfo()
-  await previewQaRun()
+  await onQaRunOptionChange()
   showToast(`회차 시트: ${r.targets.length}개 항목을 이번 범위로 잡았습니다 (Skip 제외)`)
 }
 
@@ -1230,12 +1266,15 @@ function setQaRunningUI(running) {
   const stopBtn = document.getElementById('qaStopBtn')
   if (runBtn) runBtn.disabled = running
   if (stopBtn) stopBtn.disabled = !running
+  document.querySelectorAll('#qaSecRun .qa-run-mode, #qaSecRun select, #qaSecRun input, #qaRunPicked button')
+    .forEach(el => { el.disabled = running })
   const prog = document.getElementById('qaRunProgress')
   if (prog) prog.hidden = !running
   const global = document.getElementById('qaGlobalBar')
   if (global) global.hidden = !running
   if (!running) { qaAuto.roleSerial = {}; qaAuto.itemRoles = []; qaAuto.activeDev = ''; qaAuto.lanes = {} }
   renderQaRoleBadges()
+  renderQaLaneMonitor()
 }
 
 // 미러링 화면의 기기 칸에 "QA 역할 A · 조작 중" 을 붙인다. 화면의 기기 칸 이름(기기 A/B/C)과
@@ -1267,15 +1306,74 @@ function renderQaRoleBadges() {
 
 function setQaProgress(text) {
   setText('qaRunNow', text)
-  const pct = `${qaAuto.total ? Math.min(100, Math.round(qaAuto.done / qaAuto.total * 100)) : 0}%`
+  const percent = qaAuto.total ? Math.min(100, Math.round(qaAuto.done / qaAuto.total * 100)) : 0
+  const pct = `${percent}%`
   const bar = document.getElementById('qaRunBar')
   if (bar) bar.style.width = pct
+  setText('qaRunCount', `${qaAuto.done} / ${qaAuto.total}`)
+  setText('qaRunPercent', pct)
+  setText('qaRunPass', qaAuto.counts.Pass || 0)
+  setText('qaRunFail', qaAuto.counts.Fail || 0)
+  setText('qaRunBlocked', qaAuto.counts.Blocked || 0)
   // 어느 탭에서든 보이는 아래쪽 진행 줄
   const fill = document.getElementById('qaGlobalFill')
   if (fill) fill.style.width = pct
   setText('qaGlobalText', text)
   const c = qaAuto.counts
   setText('qaGlobalCounts', `${qaAuto.done}/${qaAuto.total} · Pass ${c.Pass || 0} · Fail ${c.Fail || 0} · Blocked ${c.Blocked || 0}${c.Skipped ? ` · Skipped ${c.Skipped}` : ''}`)
+}
+
+const QA_ROLE_ORDER = ['A', 'B', 'C']
+
+function qaRoleSerialLabel(role) {
+  const serial = qaAuto.roleSerial?.[role]
+  if (!serial) return `역할 ${role}`
+  const device = deviceSlots.find(d => d.serial === serial)
+  const model = device?.model ? ` · ${device.model}` : ''
+  return `역할 ${role}${model || ` · ${serial}`}`
+}
+
+function renderQaLaneMonitor() {
+  const roles = QA_ROLE_ORDER.filter(role => qaAuto.roleSerial?.[role])
+  const visible = qaAuto.running && roles.length > 0
+  for (const id of ['qaRunLanesMonitor', 'qaGlobalLanes']) {
+    const root = document.getElementById(id)
+    if (!root) continue
+    root.hidden = !visible
+    root.replaceChildren()
+  }
+  if (!visible) return
+
+  for (const role of roles) {
+    const lane = qaAuto.lanes?.[role] || {}
+    for (const id of ['qaRunLanesMonitor', 'qaGlobalLanes']) {
+      const root = document.getElementById(id)
+      if (!root) continue
+      const card = document.createElement('div')
+      card.className = 'qa-lane-card'
+      const status = lane.status || (lane.item ? '실행 중' : '대기')
+      card.classList.toggle('active', status === '진행 중' || status === '실행 중')
+      card.classList.toggle('done', !!lane.status && lane.status !== '진행 중' && lane.status !== '실행 중')
+
+      const title = document.createElement('div')
+      title.className = 'qa-lane-title'
+      const name = document.createElement('span')
+      name.textContent = qaRoleSerialLabel(role)
+      const state = document.createElement('span')
+      state.className = 'qa-lane-status'
+      state.textContent = status
+      title.append(name, state)
+
+      const item = document.createElement('div')
+      item.className = 'qa-lane-item'
+      item.textContent = lane.item
+        ? `${lane.item.replace(/^\[역할 [ABC] 기기\] /, '')}${lane.step ? ` — ${lane.step}` : ''}`
+        : '대기'
+      item.title = lane.item ? `${lane.item}${lane.step ? `\n${lane.step}` : ''}` : ''
+      card.append(title, item)
+      root.append(card)
+    }
+  }
 }
 
 // 진행 줄의 [결과] — 실행 중이면 지금 실행의 결과표(진행 중·Fail 이 바로 보이게), 아니면 지난 결과
@@ -1303,10 +1401,13 @@ function qaLiveRow(id, phase, title) {
 function qaLiveSetLane(row, lane, status, reason) {
   row.lanes ||= {}
   row.lanes[lane] = { status, reason: reason || '' }
+  if (qaAuto.lanes?.[lane]) qaAuto.lanes[lane].status = status
   const ls = Object.values(row.lanes)
   row.status = ls.some(l => l.status === QA_RUNNING) ? QA_RUNNING
     : QA_WORST.find(s => ls.some(l => l.status === s)) || 'To do'
-  row.reason = Object.entries(row.lanes).filter(([, l]) => l.reason && l.status !== 'Pass')
+  row.reason = QA_ROLE_ORDER.filter(lane => row.lanes[lane])
+    .map(lane => [lane, row.lanes[lane]])
+    .filter(([, l]) => l.reason && l.status !== 'Pass')
     .map(([k, l]) => `[역할 ${k} 기기] ${l.status === QA_RUNNING ? '' : `${l.status} — `}${l.reason}`).join(' / ')
 }
 function qaLiveEvent(e) {
@@ -1401,12 +1502,14 @@ function onQaProgress(e) {
         qaAuto.lanes = Object.fromEntries((e.lanes || []).map(l => [l, { item: '', roles: [], dev: '' }]))
         setQaProgress(`기기별 동시 진행 — 1대 항목 ${e.single}개 × 기기 ${(e.lanes || []).length}대, 그다음 2대 항목 ${e.rest}개`)
         renderQaRoleBadges()
+        renderQaLaneMonitor()
         break
       }
       if (e.phase === 'shared') {
         qaAuto.lanes = {}
         renderQaRoleBadges()
         setQaProgress('기기 2대 이상 항목 진행')
+        renderQaLaneMonitor()
         break
       }
       const label = { 'install-base': '기존 버전 설치 중...', before: '업데이트 전 항목 실행', 'install-update': '업데이트 설치 중...', after: '업데이트 후 항목 실행' }[e.phase]
@@ -1415,18 +1518,21 @@ function onQaProgress(e) {
     }
     case 'item-start':
       qaAuto.curItem = `${e.lane ? `[역할 ${e.lane} 기기] ` : ''}${e.phase ? `[${QA_PHASE_LABEL[e.phase] || e.phase}] ` : ''}${e.itemId}${e.title ? ` ${e.title}` : ''}`
-      if (e.lane && qaAuto.lanes[e.lane]) qaAuto.lanes[e.lane].item = qaAuto.curItem
+      if (e.lane && qaAuto.lanes[e.lane]) { qaAuto.lanes[e.lane].item = qaAuto.curItem; qaAuto.lanes[e.lane].step = ''; qaAuto.lanes[e.lane].status = '진행 중' }
       setQaProgress(`${qaAuto.done + 1}/${qaAuto.total} ${qaAuto.curItem}`)
+      renderQaLaneMonitor()
       break
     case 'item-roles':
-      if (e.lane && qaAuto.lanes[e.lane]) { qaAuto.lanes[e.lane].roles = e.roles || []; qaAuto.lanes[e.lane].dev = ''; renderQaRoleBadges(); break }
+      if (e.lane && qaAuto.lanes[e.lane]) { qaAuto.lanes[e.lane].roles = e.roles || []; qaAuto.lanes[e.lane].dev = ''; renderQaRoleBadges(); renderQaLaneMonitor(); break }
       qaAuto.itemRoles = e.roles || []
       qaAuto.activeDev = ''
       renderQaRoleBadges()
       break
     case 'step':
       if (e.lane && qaAuto.lanes[e.lane]) {
+        qaAuto.lanes[e.lane].step = e.label || ''
         if (e.dev !== qaAuto.lanes[e.lane].dev) { qaAuto.lanes[e.lane].dev = e.dev || ''; renderQaRoleBadges() }
+        renderQaLaneMonitor()
         setQaProgress(`${qaAuto.done + 1}/${qaAuto.total} ${qaAuto.lanes[e.lane].item || e.itemId} — ${e.label}`)
         break
       }
@@ -1439,7 +1545,9 @@ function onQaProgress(e) {
     case 'item-end':
       qaAuto.done++
       qaAuto.counts[e.status] = (qaAuto.counts[e.status] || 0) + 1
+      if (e.lane && qaAuto.lanes[e.lane]) qaAuto.lanes[e.lane].step = ''
       setQaProgress(`${qaAuto.done}/${qaAuto.total} ${e.lane ? `[역할 ${e.lane} 기기] ` : ''}${e.itemId} → ${e.status}${e.reason ? ` (${e.reason.slice(0, 60)})` : ''}`)
+      renderQaLaneMonitor()
       break
     case 'log':
       setQaProgress(e.message)
@@ -1608,7 +1716,11 @@ function renderQaResults() {
     if (it.mode && it.mode !== 'auto') st.append(qaEl2('span', 'qa-mode', it.mode === 'manual' ? '사람' : '반자동'))
     if (QA_WHY_LABEL[it.why]) st.append(qaEl2('span', 'qa-mode', QA_WHY_LABEL[it.why]))
     // 기기별 동시 진행 결과: 역할마다 상태 (예: A Pass · B Fail)
-    if (it.lanes) st.append(qaEl2('div', 'qa-prev', Object.entries(it.lanes).map(([lane, l]) => `${lane} ${l.status}`).join(' · ')))
+    if (it.lanes) {
+      const laneText = QA_ROLE_ORDER.filter(lane => it.lanes[lane])
+        .map(lane => `${qaRoleSerialLabel(lane)}: ${it.lanes[lane].status}`).join(' · ')
+      if (laneText) st.append(qaEl2('div', 'qa-prev', laneText))
+    }
     tr.append(st)
     const ch = qaEl2('td')
     if (QA_CHANGE_LABEL[it.change]) ch.append(qaEl2('span', `qa-badge qa-ch-${it.change}`, QA_CHANGE_LABEL[it.change]))
@@ -1738,6 +1850,7 @@ function renderQaChecklist() {
 
 function renderQaPickedInfo() {
   let text = `선택 ${qaAuto.picked.size}개`
+  setText('qaRunPickedSummary', qaAuto.picked.size ? `이번 실행에 포함할 항목 ${qaAuto.picked.size}개` : '아직 선택한 항목이 없습니다')
   const idList = qaFilterIdList(document.getElementById('qaChecklistFilter')?.value)
   if (idList && qaAuto.checklist) {
     const have = new Set(qaAuto.checklist.items.map(it => it.id))
@@ -1760,7 +1873,7 @@ function useQaPicked() {
   const scope = document.getElementById('qaRunScope')
   if (scope) scope.value = 'custom'
   closeQaChecklist()
-  previewQaRun()
+  onQaRunOptionChange()
   showToast(`고른 ${qaAuto.picked.size}개 항목으로 실행합니다`)
 }
 

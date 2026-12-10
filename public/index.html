@@ -364,25 +364,48 @@
               <div class="qa-ready" id="qaReadyList"></div>
             </div>
             <div class="ctrl-card qa-card qa-run-card">
-              <div class="ctrl-title">자동 QA 실행</div>
-              <select id="qaRunScope" class="settings-input" aria-label="실행 범위" onchange="onQaRunOptionChange()">
-                <option value="default">지난 Fail·Blocked + 자동 항목 전체 (기본)</option>
-                <option value="graded">등급(필수·필요시)이 적힌 항목만</option>
-                <option value="failed">지난 Fail·Blocked 만 (수정 확인)</option>
-                <option value="all">전체 항목</option>
-                <option value="custom">직접 고른 항목</option>
-                <option value="changed">바뀐 기능 + 연관 기능 + 필수 (업데이트 점검)</option>
-              </select>
-              <div class="qa-changed" id="qaChangedBox" hidden>
-                <label class="qa-field-label" for="qaChangedTags">이번에 바뀐 기능 <span class="qa-hint">Ctrl/Shift 로 여러 개</span></label>
-                <select id="qaChangedTags" class="settings-input" multiple size="8" onchange="onQaRunOptionChange()"></select>
-                <label class="qa-check"><input type="checkbox" id="qaChangedRelated" checked onchange="onQaRunOptionChange()">
-                  같은 기능 묶음(연관 기능)도 함께 점검</label>
+              <div class="ctrl-title">이번에 어떤 테스트를 할까요?</div>
+              <div class="qa-run-modes" role="group" aria-label="QA 실행 방식">
+                <button type="button" class="qa-run-mode active" data-qa-mode="all" aria-pressed="true" onclick="selectQaRunMode('all')">
+                  <span class="qa-run-mode-icon"><i class="ti ti-checklist"></i></span>
+                  <span><b>전체 점검</b><small>체크리스트의 모든 항목을 확인</small></span>
+                </button>
+                <button type="button" class="qa-run-mode" data-qa-mode="custom" aria-pressed="false" onclick="selectQaRunMode('custom')">
+                  <span class="qa-run-mode-icon"><i class="ti ti-list-check"></i></span>
+                  <span><b>선택 항목 기준</b><small>직접 고른 항목만 실행</small></span>
+                </button>
+                <button type="button" class="qa-run-mode" data-qa-mode="update" aria-pressed="false" onclick="selectQaRunMode('update')">
+                  <span class="qa-run-mode-icon"><i class="ti ti-refresh"></i></span>
+                  <span><b>업데이트 기능 점검</b><small>기존 버전 설치 후 업데이트 확인</small></span>
+                </button>
+                <button type="button" class="qa-run-mode" data-qa-mode="failed" aria-pressed="false" onclick="selectQaRunMode('failed')">
+                  <span class="qa-run-mode-icon"><i class="ti ti-alert-circle"></i></span>
+                  <span><b>실패 재시도</b><small>지난 Fail·Blocked 항목을 다시 확인</small></span>
+                </button>
               </div>
-              <label class="qa-check"><input type="checkbox" id="qaRunUpdate" onchange="onQaRunOptionChange()">
-                업데이트 테스트로 실행 <span class="qa-hint">기존 버전 → 업데이트</span></label>
+              <div class="qa-run-picked" id="qaRunPicked" hidden>
+                <span id="qaRunPickedSummary">선택 항목 없음</span>
+                <button type="button" class="btn-sm" onclick="openQaChecklist()"><i class="ti ti-list-check"></i>항목 선택</button>
+              </div>
               <details class="qa-more">
                 <summary>세부 옵션</summary>
+                <label class="qa-field-label" for="qaRunScope">직접 실행 범위</label>
+                <select id="qaRunScope" class="settings-input" aria-label="고급 실행 범위" onchange="onQaRunOptionChange()">
+                  <option value="all">전체 항목</option>
+                  <option value="default">지난 Fail·Blocked + 자동 항목 전체</option>
+                  <option value="graded">등급(필수·필요시)이 적힌 항목만</option>
+                  <option value="failed">지난 Fail·Blocked 만</option>
+                  <option value="custom">직접 고른 항목</option>
+                  <option value="changed">바뀐 기능 + 연관 기능 + 필수</option>
+                </select>
+                <div class="qa-changed" id="qaChangedBox" hidden>
+                  <label class="qa-field-label" for="qaChangedTags">이번에 바뀐 기능 <span class="qa-hint">Ctrl/Shift 로 여러 개</span></label>
+                  <select id="qaChangedTags" class="settings-input" multiple size="8" onchange="onQaRunOptionChange()"></select>
+                  <label class="qa-check"><input type="checkbox" id="qaChangedRelated" checked onchange="onQaRunOptionChange()">
+                    같은 기능 묶음(연관 기능)도 함께 점검</label>
+                </div>
+                <label class="qa-check"><input type="checkbox" id="qaRunUpdate" onchange="onQaRunOptionChange()">
+                  업데이트 전·후 시나리오 실행 <span class="qa-hint">기존 버전 → 업데이트</span></label>
                 <label class="qa-field-label" for="qaKeepPriority">지난 Pass 인 사람 판정 항목</label>
                 <select id="qaKeepPriority" class="settings-input" onchange="onQaRunOptionChange()">
                   <option value="">빼기</option>
@@ -393,15 +416,24 @@
                 <label class="qa-check"><input type="checkbox" id="qaRunLanes" checked onchange="onQaRunOptionChange()">
                   기기 1대 항목은 연결된 기기 모두에서 동시에 <span class="qa-hint">같은 앱 타입 기기마다 · 2대 항목은 그다음에</span></label>
               </details>
-              <div class="qa-auto-info" id="qaRunPreview">—</div>
+              <div class="qa-run-preview" id="qaRunPreview" aria-live="polite">—</div>
               <div class="qa-auto-actions">
-                <button class="btn-sm primary" id="qaRunBtn" onclick="startQaRun()"><i class="ti ti-player-play"></i>실행</button>
+                <button class="btn-sm primary" id="qaRunBtn" onclick="startQaRun()"><i class="ti ti-player-play"></i>QA 시작</button>
                 <button class="btn-sm" id="qaStopBtn" onclick="stopQaRun()" disabled><i class="ti ti-player-stop"></i>중단</button>
                 <button class="btn-sm" onclick="openQaResults()"><i class="ti ti-report-analytics"></i>결과</button>
               </div>
               <div class="qa-run-progress" id="qaRunProgress" hidden>
+                <div class="qa-run-progress-summary">
+                  <div><b id="qaRunCount">0 / 0</b><span id="qaRunPercent">0%</span></div>
+                  <div class="qa-run-progress-stats">
+                    <span>통과 <b id="qaRunPass">0</b></span>
+                    <span>실패 <b id="qaRunFail">0</b></span>
+                    <span>Blocked <b id="qaRunBlocked">0</b></span>
+                  </div>
+                </div>
                 <div class="qa-run-bar"><div id="qaRunBar"></div></div>
                 <div class="qa-auto-info" id="qaRunNow"></div>
+                <div class="qa-lane-monitor" id="qaRunLanesMonitor" hidden></div>
               </div>
             </div>
           </div>
@@ -1143,6 +1175,7 @@
       <button class="btn-sm" onclick="openQaPageFromBar()" title="지금 실행의 결과표 — 항목마다 진행 중·Pass·Fail 과 사유·증거를 봅니다"><i class="ti ti-list-check"></i>결과</button>
       <button class="btn-sm" onclick="stopQaRun()" title="기다리던 단계를 끊고, 정리 단계를 짧게 마친 뒤 멈춥니다"><i class="ti ti-player-stop"></i>중단</button>
     </div>
+    <div class="qa-lane-monitor" id="qaGlobalLanes" hidden></div>
     <div class="qa-run-bar"><div id="qaGlobalFill"></div></div>
   </div>
 
