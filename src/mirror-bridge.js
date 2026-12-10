@@ -61,6 +61,9 @@ function parseSessionMeta(buf) {
   return null
 }
 
+// 시리얼 → 미러링 전 stay_on_while_plugged_in 값 (브리지는 미러링마다 새로 만들어지므로 모듈에 둔다)
+const STAY_ON_ORIGINAL = {}
+
 class MirrorBridge {
   constructor({ adbPath, binDir, onLog, onClipboard }) {
     this.adbPath = adbPath
@@ -271,6 +274,8 @@ class MirrorBridge {
       await this.adb(['-s', serial, 'shell', 'input keyevent 224; wm dismiss-keyguard']).catch(e =>
         this.log('화면 깨우기 실패(계속 진행): ' + e.message))
 
+      await this._keepAwake(serial)
+
       this.log('STEP 4: adb forward...')
       const forwardOut = await this.adb(['-s', serial, 'forward', 'tcp:0', 'localabstract:scrcpy'])
       this.forwardPort = parseInt(forwardOut.trim(), 10)
@@ -326,11 +331,9 @@ class MirrorBridge {
       'video_codec=h264',
       'audio=false',
       'cleanup=true',
-      // 미러링 중에는 기기가 화면 꺼짐 시간으로 잠들지 않게 한다(USB 연결 중에만, 끝나면 scrcpy 가 원래 설정으로 되돌림).
-      // 패널을 끈 채(SET_DISPLAY_POWER) 두면 기기는 화면이 켜진 줄 알아 꺼짐 시간이 그대로 흐르고,
-      // 시간이 지나면 잠들어 잠금화면으로 돌아간다 — 실제로 그렇게 미러링이 검게 됐다.
-      'stay_awake=true',
-      'power_on=true',
+      // stay_awake=true · power_on=true 는 넣지 말 것 — 삼성 Android 13(SM-G781N·G986N·G991N, 서버 5.0.1)에서
+      // 인코더 시작 직후 'stack corruption detected' 로 서버가 죽는다(exit 134, 1.2.32 에서 미러링 전체가 안 됨).
+      // 잠들지 않게 하는 건 _keepAwake() 가 adb 로 직접 한다.
     ]
 
     this.log('server args: ' + args.slice(5).join(' '))
@@ -817,8 +820,29 @@ class MirrorBridge {
   }
 
   // ── 중지 ─────────────────────────────────────────────────────
+  // 미러링 중에는 USB 연결 상태에서 화면 꺼짐 시간으로 잠들지 않게 한다(stay_on_while_plugged_in=7).
+  // 패널을 끈 채(SET_DISPLAY_POWER) 두면 기기는 화면이 켜진 줄 알아 꺼짐 시간이 흐르고, 잠들면 잠금화면으로
+  // 돌아가 미러링이 검게 된다. 원래 값은 시리얼마다 처음 한 번만 기억해 두고 stop() 에서 되돌린다
+  // (USB 끊김 뒤 재시작이면 이미 7 이라 그걸 원래 값으로 오해하지 않게).
+  async _keepAwake(serial) {
+    try {
+      const cur = (await this.adb(['-s', serial, 'shell', 'settings get global stay_on_while_plugged_in'])).trim()
+      if (!(serial in STAY_ON_ORIGINAL)) STAY_ON_ORIGINAL[serial] = /^\d+$/.test(cur) ? cur : '0'
+      if (cur !== '7') await this.adb(['-s', serial, 'shell', 'settings put global stay_on_while_plugged_in 7'])
+    } catch (e) { this.log('화면 켜짐 유지 설정 실패(계속 진행): ' + e.message) }
+  }
+
+  async _restoreAwake(serial) {
+    if (!serial || !(serial in STAY_ON_ORIGINAL)) return
+    try {
+      await this.adb(['-s', serial, 'shell', `settings put global stay_on_while_plugged_in ${STAY_ON_ORIGINAL[serial]}`])
+      delete STAY_ON_ORIGINAL[serial]
+    } catch { }   // 기기가 빠졌으면 다음에 다시 연결해 멈출 때 되돌린다
+  }
+
   async stop() {
     this.running = false
+    await this._restoreAwake(this.serial)
     if (this.screenOff && this.controlSock && !this.controlSock.destroyed) {
       this.setScreenPower(true)
       await new Promise(resolve => setTimeout(resolve, 100))
