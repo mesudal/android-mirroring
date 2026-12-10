@@ -416,6 +416,15 @@
                   <i class="ti ti-file-import"></i>CSV 가져오기</button>
                 <button class="btn-sm" onclick="openQaChecklist()"><i class="ti ti-list-check"></i>항목 보기</button>
               </div>
+              <!-- 회차 시트: 이번 회차에 결과를 적는 탭. 범위(결과 칸 Skip 제외)·참고 메모·결과 붙여넣기 -->
+              <div class="qa-auto-info" id="qaRoundInfo" style="margin-top:8px">회차 시트 없음 — 기준표 기준으로만 실행합니다</div>
+              <div class="qa-auto-actions">
+                <label class="qa-auto-info" title="이번 회차 결과를 적는 열 (예: O)">결과 열 <input id="qaRoundResultCol" class="settings-input" style="width:44px" value="O"></label>
+                <label class="qa-auto-info" title="버그 내용·참고 메모가 있는 열 (예: P)">메모 열 <input id="qaRoundMemoCol" class="settings-input" style="width:44px" value="P"></label>
+                <button class="btn-sm" onclick="importQaRound()" title="결과를 적는 탭을 연 채로 구글 시트 → 파일 → 다운로드 → CSV"><i class="ti ti-file-import"></i>회차 시트 가져오기</button>
+                <button class="btn-sm" onclick="copyQaRoundColumn()" title="결과 열 첫 칸에 그대로 붙여넣을 수 있게 시트 줄 순서대로 복사"><i class="ti ti-copy"></i>결과 열 복사</button>
+                <button class="link-btn" onclick="clearQaRound()">해제</button>
+              </div>
             </div>
 
             <div class="ctrl-card qa-card">
@@ -1000,7 +1009,7 @@
       <h2>체크리스트 항목</h2>
       <p id="qaChecklistHead">—</p>
       <div class="qa-table-tools">
-        <input id="qaChecklistFilter" class="settings-input" placeholder="ID·분류·제목 검색" oninput="renderQaChecklist()">
+        <input id="qaChecklistFilter" class="settings-input" placeholder="ID·분류·제목 검색 — 시트 ID 열을 붙여넣으면 그 항목만" title="시트에서 ID 열을 여러 칸 복사해 붙여넣으면 그 ID 들만 보입니다. 그다음 [보이는 항목 모두 선택] → [고른 항목으로 실행 범위 지정]" oninput="renderQaChecklist()">
         <select id="qaChecklistShow" class="settings-input" onchange="renderQaChecklist()">
           <option value="">전체</option>
           <option value="auto">자동 시나리오 있음</option>

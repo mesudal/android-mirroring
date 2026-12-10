@@ -51,7 +51,7 @@ if (csvPath) {
   const orphan = [...scenarios.keys()].filter(id => !ids.has(id))
   if (orphan.length) console.log(`\n기준표에 없는 시나리오 ID (${orphan.length}): ${orphan.join(', ')}`)
 
-  const label = { auto: '자동', intervene: '개입', judge: '사람 판정', manual: '수동', na: '해당 없음', '': '(빈칸)' }
+  const label = { auto: '자동', intervene: '조작필요', judge: '조작만 자동', manual: '수동', na: '해당 없음', '': '(빈칸)' }
   const target = r.items.filter(i => appliesTo(i, appCol) !== false)
   const groups = {}
   for (const it of target) {

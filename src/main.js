@@ -11,6 +11,7 @@ const apkInfo = require('./apk-info')
 const qaChecklist = require('./qa-checklist')
 const qaScenario = require('./qa-scenario')
 const qaResults = require('./qa-results')
+const qaRound = require('./qa-round')
 const qaRunner = require('./qa-runner')
 const CertManager = require('./cert-manager')
 const ProxyServer = require('./proxy-server')
@@ -1372,6 +1373,7 @@ const QA_ACCOUNTS = path.join(app.getPath('userData'), 'qa-accounts.json')
 const QA_CHECKLISTS = path.join(app.getPath('userData'), 'qa-checklists')
 const QA_USER_SCENARIOS = path.join(app.getPath('userData'), 'qa-scenarios')
 const QA_RUNS = path.join(app.getPath('userData'), 'qa-runs')
+const QA_ROUNDS = path.join(app.getPath('userData'), 'qa-rounds')
 const QA_BUILTIN_SCENARIOS = path.join(__dirname, '..', 'qa', 'scenarios')
 const QA_BUILTIN_COPY_DIR = '기본(참고용)'
 const ACCOUNT_FIELDS = ['label', 'id', 'company', 'phone', 'name', 'email']
@@ -1476,6 +1478,53 @@ ipcMain.handle('qa:checklist-import', async (_, { appId, filePath } = {}) => {
     logMirror(`[QA] 체크리스트 가져옴: ${path.basename(file)} — ${parsed.items.length}개 항목${parsed.warnings.length ? ` (경고 ${parsed.warnings.length})` : ''}`)
     return { ok: true, checklist: { ...data, tags: qaResults.allTags(data.items) } }
   } catch (e) { return { ok: false, message: `체크리스트를 읽지 못했습니다: ${e?.message || e}` } }
+})
+
+// ── 회차 시트 ──
+// 이번 회차에 사람이 결과를 적는 탭(원본 QA 파일의 "관리기능" 등)을 CSV 로 가져온다. 앱마다 하나.
+// 기준(절차·시나리오)은 체크리스트를 그대로 쓰고, 여기서는 범위(결과 칸이 Skip 이 아닌 ID)·참고 메모·
+// 결과를 붙여넣을 줄 순서만 가져온다 (qa-round.js).
+function qaRoundFile(appId) { return path.join(QA_ROUNDS, `${appId}.json`) }
+function loadQaRound(appId) {
+  if (!safeId(appId)) return null
+  try { return JSON.parse(fs.readFileSync(qaRoundFile(appId), 'utf8')) } catch { return null }
+}
+
+ipcMain.handle('qa:round', (_, appId) => ({ ok: true, round: loadQaRound(appId) }))
+
+ipcMain.handle('qa:round-import', async (_, { appId, resultCol, memoCol } = {}) => {
+  try {
+    if (!safeId(appId) || !qaApps.findApp(appId)) return { ok: false, message: '등록되지 않은 앱입니다' }
+    const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+      title: '회차 시트 CSV 선택 (결과를 적는 탭을 연 채로 파일 → 다운로드 → CSV)',
+      filters: [{ name: 'CSV', extensions: ['csv'] }],
+      properties: ['openFile'],
+    })
+    if (canceled || !filePaths?.length) return { ok: false, canceled: true }
+    const file = filePaths[0]
+    const parsed = qaRound.parseRound(fs.readFileSync(file, 'utf8'), { resultCol: resultCol || 'O', memoCol: memoCol ?? 'P' })
+    if (!parsed.ok) return parsed
+    const data = { appId, name: path.basename(file, path.extname(file)), file, importedAt: new Date().toISOString(), ...parsed }
+    fs.mkdirSync(QA_ROUNDS, { recursive: true })
+    fs.writeFileSync(qaRoundFile(appId), JSON.stringify(data, null, 2))
+    logMirror(`[QA] 회차 시트 가져옴: ${path.basename(file)} — ${parsed.rows.length}개 항목, 이번 범위 ${qaRound.roundTargets(parsed).length}개`)
+    return { ok: true, round: data, targets: qaRound.roundTargets(parsed) }
+  } catch (e) { return { ok: false, message: `회차 시트를 읽지 못했습니다: ${e?.message || e}` } }
+})
+
+ipcMain.handle('qa:round-clear', (_, appId) => {
+  try { if (safeId(appId)) fs.rmSync(qaRoundFile(appId), { force: true }) } catch { }
+  return { ok: true }
+})
+
+// 결과 열에 붙여넣을 글 — 회차 시트를 가져온 뒤 시작한 실행들의 항목별 최근 결과
+ipcMain.handle('qa:round-column', (_, appId) => {
+  const round = loadQaRound(appId)
+  if (!round) return { ok: false, message: '가져온 회차 시트가 없습니다' }
+  const since = new Date(round.importedAt).getTime()
+  const runs = loadQaRuns().filter(r => new Date(r.startedAt).getTime() >= since)
+  const latest = qaResults.latestResults(runs, { appId })
+  return { ok: true, ...qaRound.roundColumn(round, latest), runs: runs.length, resultCol: round.resultCol, header: round.header }
 })
 
 // ── 시나리오 ──

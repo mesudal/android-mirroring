@@ -978,6 +978,7 @@ const qaAuto = {
   checklist: null, scenarios: [], scenarioErrors: [], accounts: [], latest: {},
   picked: new Set(), running: false, total: 0, done: 0, runId: '', curItem: '',
   runs: [], run: null, ask: null,
+  round: null,   // 회차 시트 (qa-round.js) — 이번 회차 범위·참고 메모·결과 붙여넣기
   // 실행 중 화면 표시: 역할 → 기기 시리얼, 이 항목이 쓰는 역할, 지금 조작 중인 역할, 판정 개수
   roleSerial: {}, itemRoles: [], activeDev: '', counts: {},
   // 기기별 동시 진행 중엔 레인마다 따로: 레인 → { item, roles, dev }
@@ -1039,7 +1040,9 @@ async function refreshQaAutomation() {
   qaAuto.scenarioErrors = s?.ok ? s.errors : [s?.message || '시나리오를 읽지 못했습니다']
   qaAuto.accounts = a?.ok ? a.accounts : []
   qaAuto.picked = new Set(loadQaPicked(appId))
+  qaAuto.round = (await window.db.qaRound(appId).catch(() => null))?.round || null
   renderQaChecklistInfo()
+  renderQaRoundInfo()
   renderQaAccountSelects()
   await previewQaRun()
 }
@@ -1155,6 +1158,61 @@ async function importQaChecklist() {
   if (!r.ok) { showToast(r.message, true); return }
   showToast(`체크리스트 ${r.checklist.items.length}개 항목을 가져왔습니다${r.checklist.warnings.length ? ` (경고 ${r.checklist.warnings.length}건 — 마우스를 올려 확인)` : ''}`)
   await refreshQaAutomation()
+}
+
+// ── 회차 시트 ──
+// 이번 회차에 사람이 결과를 적는 탭을 CSV 로 가져와, 결과 칸이 Skip 이 아닌 항목을 "직접 고른 항목" 범위로 잡는다.
+// 메모 열 내용은 사람 판정 창·결과표·Jira 초안에 "회차 메모" 로 보인다. 끝나면 [결과 열 복사] → 시트 결과 열 첫 칸에 붙여넣기.
+function qaRoundMemo(id) { return qaAuto.round?.rows?.find(r => r.id === id)?.memo || '' }
+
+function renderQaRoundInfo() {
+  const el = document.getElementById('qaRoundInfo')
+  if (!el) return
+  const rd = qaAuto.round
+  if (!rd) { el.textContent = '회차 시트 없음 — 기준표 기준으로만 실행합니다'; el.title = ''; return }
+  const targets = rd.rows.filter(r => !/^skip/i.test(r.result))
+  const have = new Set((qaAuto.checklist?.items || []).map(it => it.id))
+  const missing = targets.filter(r => !have.has(r.id)).map(r => r.id)
+  const memos = rd.rows.filter(r => r.memo).length
+  el.textContent = `회차 시트: ${rd.name} · ${rd.rows.length}개 중 이번 범위 ${targets.length}개 (결과 ${rd.resultCol}열 "${rd.header?.result || ''}" 의 Skip 제외) · 메모 ${memos}개`
+    + (missing.length ? ` · 기준표에 없는 ID ${missing.length}개` : '')
+  el.title = [missing.length && `기준표에 없는 ID: ${missing.join(', ')}`, ...(rd.warnings || [])].filter(Boolean).join('\n')
+}
+
+async function importQaRound() {
+  const appId = qaCurAppId()
+  if (!appId) { showToast('QA 대상 앱을 먼저 선택해 주세요', true); return }
+  const resultCol = (document.getElementById('qaRoundResultCol')?.value || 'O').trim()
+  const memoCol = (document.getElementById('qaRoundMemoCol')?.value || '').trim()
+  const r = await window.db.qaRoundImport({ appId, resultCol, memoCol })
+  if (r.canceled) return
+  if (!r.ok) { showToast(r.message, true); return }
+  qaAuto.round = r.round
+  // 이번 범위 = 결과 칸이 Skip 이 아닌 ID (기준표에 있는 것만 실행된다)
+  qaAuto.picked = new Set(r.targets)
+  saveQaPicked(appId, r.targets)
+  const scope = document.getElementById('qaRunScope')
+  if (scope) scope.value = 'custom'
+  renderQaRoundInfo()
+  await previewQaRun()
+  showToast(`회차 시트: ${r.targets.length}개 항목을 이번 범위로 잡았습니다 (Skip 제외)`)
+}
+
+async function clearQaRound() {
+  const appId = qaCurAppId()
+  if (!appId) return
+  await window.db.qaRoundClear(appId)
+  qaAuto.round = null
+  renderQaRoundInfo()
+}
+
+async function copyQaRoundColumn() {
+  const appId = qaCurAppId()
+  if (!appId) return
+  const r = await window.db.qaRoundColumn(appId)
+  if (!r.ok) { showToast(r.message, true); return }
+  try { await navigator.clipboard.writeText(r.text) } catch (e) { showToast('복사하지 못했습니다: ' + e.message, true); return }
+  showToast(`결과 열을 복사했습니다 — 시트 ${r.startCell} 칸을 누르고 붙여넣으세요 (바뀐 칸 ${r.changed}개, 실행 ${r.runs}회분. Skip·결과 없는 칸은 원래 값 그대로)`)
 }
 
 // builtin: 앱에 든 기본 시나리오를 사용자 폴더 아래 "기본(참고용)" 에 복사해 연다 (보기·복사해 고치기용)
@@ -1410,7 +1468,7 @@ function openQaAsk(req) {
   const detail = document.getElementById('qaAskDetail')
   if (detail) {
     detail.replaceChildren()
-    for (const [label, text] of [['사전 조건', req.detail?.pre], ['절차', req.detail?.steps], ['기대 결과', req.detail?.expected]]) {
+    for (const [label, text] of [['사전 조건', req.detail?.pre], ['절차', req.detail?.steps], ['기대 결과', req.detail?.expected], ['회차 메모', qaRoundMemo(req.itemId)]]) {
       if (!text) continue
       const row = qaEl2('div', 'qa-ask-row')
       row.append(qaEl2('b', '', label), qaEl2('span', '', text))
@@ -1617,13 +1675,23 @@ function openQaChecklist() {
 
 function closeQaChecklist() { document.getElementById('qaChecklistOverlay')?.classList.remove('open') }
 
+// 검색칸에 ID 를 여러 개(시트 ID 열을 통째로 복사해 붙여넣기 등) 넣으면 그 항목만 보인다.
+// 다른 시트·탭의 항목 묶음으로 이번 회차 범위를 고를 때 쓴다. ID 가 2개 미만이면 null(일반 검색).
+function qaFilterIdList(text) {
+  const ids = String(text || '').toUpperCase().split(/[\s,;]+/).filter(t => /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/.test(t))
+  return ids.length >= 2 ? new Set(ids) : null
+}
+
 function qaVisibleChecklist() {
   const c = qaAuto.checklist
   if (!c) return []
-  const q = (document.getElementById('qaChecklistFilter')?.value || '').trim().toLowerCase()
+  const raw = document.getElementById('qaChecklistFilter')?.value || ''
+  const idList = qaFilterIdList(raw)
+  const q = idList ? '' : raw.trim().toLowerCase()
   const show = document.getElementById('qaChecklistShow')?.value || ''
   const scMap = new Map(qaAuto.scenarios.map(s => [s.id, s]))
   return c.items.filter(it => {
+    if (idList && !idList.has(it.id)) return false
     if (q && !`${it.id} ${it.major} ${it.minor} ${it.title}`.toLowerCase().includes(q)) return false
     const sc = scMap.get(it.id)
     if (show === 'auto') return sc?.mode === 'auto'
@@ -1668,7 +1736,17 @@ function renderQaChecklist() {
   renderQaPickedInfo()
 }
 
-function renderQaPickedInfo() { setText('qaPickedInfo', `선택 ${qaAuto.picked.size}개`) }
+function renderQaPickedInfo() {
+  let text = `선택 ${qaAuto.picked.size}개`
+  const idList = qaFilterIdList(document.getElementById('qaChecklistFilter')?.value)
+  if (idList && qaAuto.checklist) {
+    const have = new Set(qaAuto.checklist.items.map(it => it.id))
+    const missing = [...idList].filter(id => !have.has(id))
+    text += ` · 붙여넣은 ID ${idList.size}개 중 ${idList.size - missing.length}개 찾음`
+    if (missing.length) text += ` (체크리스트에 없음: ${missing.slice(0, 5).join(', ')}${missing.length > 5 ? ` 외 ${missing.length - 5}개` : ''})`
+  }
+  setText('qaPickedInfo', text)
+}
 
 function pickQaChecklist(on) {
   if (on) qaVisibleChecklist().forEach(it => qaAuto.picked.add(it.id))
@@ -1765,6 +1843,7 @@ function buildQaJiraDescription(run, it, item) {
     + sec('절차', item?.steps)
     + sec('기대 결과', item?.expected)
     + sec('실제 결과', `${it.status} — ${it.reason || ''}`)
+    + sec('회차 메모', qaRoundMemo(it.id))
     + sec('환경', [`* 앱: ${run.app?.name} ${run.app?.variantName} ${build}`, devices,
       `* QA 실행: ${run.id}${it.phase ? ` (${QA_PHASE_LABEL[it.phase]})` : ''} · 체크리스트 ${run.checklist || ''}`].filter(Boolean).join('\n'))
     + (it.evidence?.length ? `_스크린샷·화면 구조·로그는 첨부 파일을 확인하세요._\n` : '')
