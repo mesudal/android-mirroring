@@ -169,7 +169,7 @@ MITM HTTP/HTTPS 프록시. CONNECT 터널을 가로채 node-forge 로 호스트�
 - **Windows 에서 앱이 관리자 권한으로 뜨면 탐색기의 파일 드롭이 막힌다(UIPI — 창 전체 금지 커서, drop 이벤트 자체가 안 온다).** "모든 사용자용"(HKLM, Program Files) 설치는 업데이트 설치가 관리자 권한으로 돌고 `runAfterFinish`/`quitAndInstall(true, true)` 로 다시 뜬 앱이 그 권한을 물려받는다. 그래서 시작할 때 `src/win-elevation.js` 의 `ensureUnelevated()` 가 `%SystemRoot%/System32/whoami.exe /groups` 의 무결성 SID(`S-1-16-12288` 이상)로 판별하고, 관리자면 `explorer.exe <자기 exe>` 로 일반 권한으로 다시 띄운 뒤 끝낸다. UAC 를 끈 PC 처럼 다시 떠도 관리자면 무한 반복하지 않게 1분 안의 재실행 기록(`userData/unelevate.json`)이 있으면 멈추고 로그만 남긴다. `whoami` 는 반드시 전체 경로로 — PATH 에 Git 의 GNU whoami 가 먼저 있으면 `/groups` 를 모른다. `--allow-elevated` 인자로 끌 수 있다.
 - **바이너리 경로는 `resolveBin()` 을 통해서만 얻는다.** `bin/` → macOS/Linux 표준 경로(`/opt/homebrew/bin` 등) → `where`/`which` 순으로 탐색한다. macOS GUI 실행 시 `$PATH` 가 비어 있는 문제 때문에 필요한 로직이다. 패키징 상태에서 `resourcesPath/bin` 이 쓰기 불가면 `userData/bin` 으로 복사 후 전환한다 (`main.js` 상단).
 - **`spawn` 하는 곳에는 `proc.on('error')` 를 반드시 단다.** 핸들러가 없으면 spawn 실패가 처리되지 않은 이벤트로 올라와 메인 프로세스가 통째로 죽는다.
-- UI 설정값은 `localStorage` 에 `db_` 접두사로 저장한다: `db_screen_width`, `db_bitrate`, `db_fps`, `db_theme`, `db_logcat_font`, `db_log_app_only`, `db_tools_collapsed`, `db_jira_draft`, `db_jira_pins`, `db_jira_projects`, `db_qa_roles`, `db_qa_target`, `db_qa_role_accounts`, `db_qa_picked`.
+- UI 설정값은 `localStorage` 에 `db_` 접두사로 저장한다: `db_screen_width`, `db_bitrate`, `db_fps`, `db_theme`, `db_logcat_font`, `db_log_app_only`, `db_tools_collapsed`, `db_jira_draft`, `db_jira_projects`, `db_qa_roles`, `db_qa_target`, `db_qa_role_accounts`, `db_qa_picked`.
 
 ## 빌드 / 배포
 

@@ -939,12 +939,12 @@
       <div class="jira-modal-body" id="jiraModalBody">
       <div class="jira-row">
         <span class="jira-row-label">이슈 타입</span>
-        <select id="jiraMType" class="modal-input" style="margin:0"></select>
+        <select id="jiraMType" class="modal-input" style="margin:0" onchange="refreshJiraFields()"></select>
       </div>
 
-      <!-- 담당자는 allowedValues 가 없어 검색으로 찾는다. 필수 항목이라 항상 띄운다. -->
+      <!-- 담당자는 allowedValues 가 없어 검색으로 찾고, 필수 여부는 Jira 메타데이터를 따른다. -->
       <div class="jira-row">
-        <span class="jira-row-label">담당자 <b style="color:var(--red)">*</b></span>
+        <span class="jira-row-label">담당자 <b id="jiraAssigneeRequired" class="jira-required" hidden>*</b></span>
         <div class="picker" id="jiraMAssignee">
           <button type="button" class="picker-btn" onclick="togglePicker('jiraMAssignee')">
             <span class="picker-label">선택 안 함</span><i class="ti ti-chevron-down"></i>
@@ -960,7 +960,7 @@
       <input type="text" id="jiraMSummary" class="modal-input" placeholder="제목" style="margin-bottom:10px">
       <textarea id="jiraMDesc" class="modal-input jira-desc" spellcheck="false"></textarea>
 
-      <!-- 생성 화면 필드 — 한 줄에 하나씩, 이슈 타입 줄과 같은 모양 -->
+      <p class="jira-fields-help">선택한 프로젝트와 이슈 유형에서 Jira가 제공하는 추가 필드입니다. 필수 항목은 *로 표시됩니다.</p>
       <div id="jiraMFields" style="margin-top:10px"></div>
 
       <div class="jira-row" style="margin-top:4px">

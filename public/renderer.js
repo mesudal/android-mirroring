@@ -4584,63 +4584,49 @@ function updateJiraStatus() {
 }
 
 // ── 티켓에 같이 넣을 필드 ──────────────────────────────────────
-// Jira 의 '내 고정된 필드'는 사용자별 화면 설정이라 API 로 못 읽는다. 대신 생성 화면에
-// 실제로 뜨는 필드를 받아와 체크박스로 고르게 하고, 고른 것만 티켓에 싣는다.
+// Jira 생성 화면에서 프로젝트·이슈 타입별로 제공하는 필드 목록.
 let jiraFieldDefs = []     // [{ id, name, kind, options, required }]
 let jiraFieldValues = {}   // { 필드id: 값 }
+let jiraFieldUnsupportedRequired = []
+let jiraAssigneeRequired = false
+let jiraFieldsRequest = 0
 
-// 등록 팝업에서 이슈 타입을 고르면 그 타입의 생성 화면 필드를 받아 '필드명 : 값' 줄로 깔아준다.
-// 값이 비어 있는 필드는 티켓에 보내지 않으므로, 안 쓰는 필드는 그냥 두면 된다.
+// 이슈 타입에 맞는 생성 필드를 모두 표시하고, Jira가 필수로 지정한 값만 발행 전에 검사한다.
 async function refreshJiraFields() {
   const box = $('jiraMFields')
   if (!box) return
+  const request = ++jiraFieldsRequest
   const key = (jiraCfgCache.project || '').toUpperCase()
   const typeName = $('jiraMType')?.value || ''
   const typeId = (jiraTypeItems[key] || []).find(t => t.name === typeName)?.id
-  if (!key || !typeId || !jiraCfgCache.hasToken) { box.innerHTML = ''; jiraFieldDefs = []; return }
+  jiraFieldDefs = []
+  jiraFieldUnsupportedRequired = []
+  jiraAssigneeRequired = false
+  const assigneeRequired = $('jiraAssigneeRequired')
+  if (assigneeRequired) assigneeRequired.hidden = true
+  if (!key || !typeId || !jiraCfgCache.hasToken) {
+    box.textContent = '프로젝트와 이슈 유형의 Jira 필드 정보를 확인할 수 없습니다.'
+    return
+  }
 
+  box.textContent = 'Jira 필드를 불러오는 중...'
   const r = await window.db.jiraFields({ projectKey: key, issueTypeId: typeId })
-  if (!r.ok) { jiraAuthCheck(r, '필드 조회'); box.innerHTML = ''; jiraFieldDefs = []; return }
-  if (!r.fields.length) { box.innerHTML = ''; jiraFieldDefs = []; return }
+  if (request !== jiraFieldsRequest) return
+  if (!r.ok) {
+    jiraAuthCheck(r, '필드 조회')
+    box.textContent = `Jira 필드 조회 실패: ${r.message || '알 수 없는 오류'}`
+    return
+  }
   jiraFieldDefs = r.fields
+  jiraFieldUnsupportedRequired = r.unsupportedRequired || []
+  jiraAssigneeRequired = !!r.assigneeRequired
+  if (assigneeRequired) assigneeRequired.hidden = !jiraAssigneeRequired
   renderJiraFieldRows()
 }
 
-// Jira 의 '내 고정된 필드'는 API 로 못 읽는다(실측 확인). 그래서 같은 걸 앱에서 만든다 —
-// 핀을 꽂은 필드는 프로젝트별로 로컬에 저장해 맨 위에 순서대로 두고, 나머지는 접어둔다.
-const JIRA_PIN_KEY = 'db_jira_pins'
-let jiraShowAllFields = false     // 나머지 필드 펼침 여부. 기본은 접힌 상태다
-
-function loadPins() {
-  try { return (JSON.parse(localStorage.getItem(JIRA_PIN_KEY)) || {})[(jiraCfgCache.project || '').toUpperCase()] || [] } catch { return [] }
-}
-
-function savePins(ids) {
-  try {
-    const all = JSON.parse(localStorage.getItem(JIRA_PIN_KEY)) || {}
-    all[(jiraCfgCache.project || '').toUpperCase()] = ids
-    localStorage.setItem(JIRA_PIN_KEY, JSON.stringify(all))
-  } catch { /* 저장 못 해도 기능엔 지장 없다 */ }
-}
-
-function togglePin(fieldId) {
-  const pins = loadPins()
-  savePins(pins.includes(fieldId) ? pins.filter(i => i !== fieldId) : [...pins, fieldId])
-  jiraFieldValues = collectJiraFieldValues()   // 다시 그리기 전에 입력값을 살려둔다
-  renderJiraFieldRows()
-}
-
-function toggleAllJiraFields() {
-  jiraShowAllFields = !jiraShowAllFields
-  jiraFieldValues = collectJiraFieldValues()
-  renderJiraFieldRows()
-}
-
-// 한 필드의 한 줄. 핀 아이콘 → 이름 → 값 컨트롤 순.
-function jiraFieldRowHtml(f, pinned) {
+// Jira 생성 메타데이터에 있는 한 필드의 입력 줄.
+function jiraFieldRowHtml(f) {
   const pid = 'jf_' + f.id
-  const pin = `<button type="button" class="pin-btn${pinned ? ' on' : ''}" title="${pinned ? '고정 해제' : '위로 고정'}"
-      onclick="togglePin('${escapeHtml(f.id)}')"><i class="ti ti-pin${pinned ? '-filled' : ''}"></i></button>`
   const control = f.options.length
     // 필드 선택지는 몇 개 안 되므로 검색칸을 두지 않는다
     ? `<div class="picker" id="${escapeHtml(pid)}">
@@ -4651,30 +4637,24 @@ function jiraFieldRowHtml(f, pinned) {
        </div>`
     : `<input type="text" class="modal-input" id="${escapeHtml(pid)}"
          placeholder="${escapeHtml(f.kind === 'array:string' ? '쉼표로 구분' : '값')}">`
-  return `<div class="jira-row">${pin}
-    <span class="jira-row-label" title="${escapeHtml(f.id)}">${escapeHtml(f.name)}</span>${control}</div>`
+  const required = f.required ? ' <b class="jira-required" title="Jira 필수 필드">*</b>' : ''
+  return `<div class="jira-row">
+    <span class="jira-row-label" title="${escapeHtml(f.id)}">${escapeHtml(f.name)}${required}</span>${control}</div>`
 }
 
 function renderJiraFieldRows() {
   const box = $('jiraMFields')
   if (!box) return
-  const pins = loadPins()
-  // 고정한 순서대로 위에, 나머지는 원래 순서대로 아래에
-  const pinned = pins.map(id => jiraFieldDefs.find(f => f.id === id)).filter(Boolean)
-  const rest = jiraFieldDefs.filter(f => !pins.includes(f.id))
-
-  const parts = pinned.map(f => jiraFieldRowHtml(f, true))
-  if (rest.length) {
-    parts.push(`<div class="jira-row"><span style="width:26px"></span>
-      <button class="btn-sm" onclick="toggleAllJiraFields()" style="flex:1; justify-content:center">
-        <i class="ti ti-chevron-${jiraShowAllFields ? 'up' : 'down'}"></i>${jiraShowAllFields ? '나머지 필드 접기' : `나머지 필드 ${rest.length}개`}
-      </button></div>`)
-    if (jiraShowAllFields) parts.push(...rest.map(f => jiraFieldRowHtml(f, false)))
-  }
-  box.innerHTML = parts.join('')
+  const warning = jiraFieldUnsupportedRequired.length
+    ? `<p class="jira-fields-warning">앱에서 입력할 수 없는 Jira 필수 필드가 있습니다: ${jiraFieldUnsupportedRequired.map(escapeHtml).join(', ')}. Jira의 이슈 생성 설정을 확인해 주세요.</p>`
+    : ''
+  const rows = jiraFieldDefs.length
+    ? jiraFieldDefs.map(jiraFieldRowHtml).join('')
+    : '<p class="jira-fields-empty">이 프로젝트와 이슈 유형에는 추가 입력 필드가 없습니다.</p>'
+  box.innerHTML = warning + rows
 
   // 선택지가 있는 필드는 picker 로, 배열 타입이면 복수 선택으로 초기화한다
-  for (const f of [...pinned, ...(jiraShowAllFields ? rest : [])]) {
+  for (const f of jiraFieldDefs) {
     if (!f.options.length) continue
     setPickerItems('jf_' + f.id, f.options.map(o => ({ value: o.id, label: o.label })),
       jiraFieldValues[f.id], null, f.kind.startsWith('array:'))
@@ -4748,7 +4728,7 @@ async function saveJiraSettings() {
     project, projectName: project ? projectNameOf(project) : '',
     // issueType 은 등록 팝업에서 고르므로 여기서 보내지 않는다 (메인이 기존 값을 유지)
     token: v('jiraToken'),                      // 비워두면 기존 토큰 유지
-    // 체크한 필드의 정의만 함께 저장한다 — 생성할 때 타입별 직렬화에 필요하다
+    // 조회한 필드 정의는 생성할 때 타입별 직렬화에 사용한다
     fieldDefs: jiraFieldDefs.filter(f => f.id in jiraFieldValues),
     fieldValues: jiraFieldValues,
   })
@@ -5180,7 +5160,7 @@ async function openJiraModal(fromIssue = false, fromQa = false) {
   // 지난번에 쓰다 만 내용이 있으면 그걸 살리고, 없으면 새 초안을 만든다
   const draft = fromQa ? null : loadJiraDraft()
   jiraFieldValues = draft?.values || {}
-  jiraShowAllFields = false
+  jiraFieldUnsupportedRequired = []
   await refreshIssueTypes(draft?.type || jiraCfgCache.issueType || '버그')   // select 는 채운 뒤에야 값이 잡힌다
   set('jiraMSummary', draft?.summary ?? (fromIssue
     ? `[${currentPkg || '앱'}] ${($('issueTitle')?.textContent || '문제 감지')}`
@@ -5271,7 +5251,25 @@ async function submitJira() {
   const btn = $('jiraSubmitBtn')
   const v = id => ($(id)?.value || '').trim()
   if (!v('jiraMSummary')) { showToast('제목을 입력해 주세요', true); return }
-  if (!pickerValue('jiraMAssignee')) { showToast('담당자를 선택해 주세요', true); togglePicker('jiraMAssignee'); return }
+  if (jiraFieldUnsupportedRequired.length) {
+    showToast(`앱에서 입력할 수 없는 Jira 필수 필드가 있습니다: ${jiraFieldUnsupportedRequired.join(', ')}. Jira의 이슈 생성 설정을 확인해 주세요.`, true)
+    return
+  }
+  if (jiraAssigneeRequired && !pickerValue('jiraMAssignee')) {
+    showToast('담당자를 선택해 주세요', true)
+    togglePicker('jiraMAssignee')
+    return
+  }
+
+  const fieldValues = collectJiraFieldValues()
+  const missingField = jiraFieldDefs.find(f => f.required &&
+    (fieldValues[f.id] === undefined ||
+      (typeof fieldValues[f.id] === 'string' && !fieldValues[f.id].trim()) ||
+      (Array.isArray(fieldValues[f.id]) && !fieldValues[f.id].length)))
+  if (missingField) {
+    showToast(`Jira 필수 필드 '${missingField.name}' 값을 입력해 주세요`, true)
+    return
+  }
 
   if (btn) { btn.disabled = true; btn.innerHTML = '<i class="ti ti-loader"></i>등록 중...' }
   const qaCtx = jiraQaContext
@@ -5282,7 +5280,7 @@ async function submitJira() {
     issueType: v('jiraMType') || '버그',
     summary: v('jiraMSummary'), description: $('jiraMDesc')?.value || '',
     assigneeId: pickerValue('jiraMAssignee'),
-    fieldDefs: jiraFieldDefs, fieldValues: collectJiraFieldValues(),
+    fieldDefs: jiraFieldDefs, fieldValues,
     attachShot: !!$('jiraMShot')?.checked,
     attachLog: !!$('jiraMLog')?.checked,
     logText: $('jiraMLog')?.checked ? visibleLogcatLines().join('\n') : '',

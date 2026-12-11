@@ -192,13 +192,14 @@ async function listCreateFields(cfg, projectKey, issueTypeId) {
       `/rest/api/3/issue/createmeta/${encodeURIComponent(key)}/issuetypes/${encodeURIComponent(issueTypeId)}?maxResults=100`)
     if (!r.ok) return { ok: false, message: errText(r), status: r.status }
 
-    // 앱이 이미 따로 채우는 것(요약·설명·프로젝트·이슈타입·첨부)과 쓰지 않기로 한 것을 뺀다.
-    // 담당자는 별도 줄로 항상 띄우므로 여기서도 제외한다.
+    // 앱이 이미 따로 채우는 것과 별도 입력 UI가 있는 담당자만 제외한다.
     const skip = new Set([
       'summary', 'description', 'project', 'issuetype', 'attachment', 'parent', 'issuelinks',
-      'assignee', 'versions', 'environment', 'components',
+      'assignee',
     ])
-    const fields = (r.body.values || r.body.fields || [])
+    const createFields = r.body.values || r.body.fields || []
+    const assignee = createFields.find(f => (f.fieldId || f.key) === 'assignee')
+    const available = createFields
       .filter(f => !skip.has(f.fieldId || f.key))
       .map(f => ({
         id: f.fieldId || f.key,
@@ -210,8 +211,11 @@ async function listCreateFields(cfg, projectKey, issueTypeId) {
           label: v.value || v.name || v.label || String(v.id),
         })),
       }))
-      .filter(f => SUPPORTED_FIELD_TYPES.has(f.kind))
-    return { ok: true, fields }
+    const fields = available.filter(f => SUPPORTED_FIELD_TYPES.has(f.kind))
+    const unsupportedRequired = available
+      .filter(f => f.required && !SUPPORTED_FIELD_TYPES.has(f.kind))
+      .map(f => f.name)
+    return { ok: true, fields, unsupportedRequired, assigneeRequired: !!(assignee && assignee.required) }
   } catch (e) {
     return { ok: false, message: `필드 조회 실패: ${e.message}` }
   }
@@ -259,10 +263,8 @@ async function searchAssignable(cfg, projectKey, query) {
   }
 }
 
-// Jira 의 '내 고정된 필드'는 API 로 못 읽는다 — 실측으로 확인했다(2026-09-17).
-// 계정의 user properties 28개를 전부 뽑아봤지만 전부 온보딩·UI 상태 키였고 고정 필드는 없다.
-// 이슈 화면 서비스 내부 값이라 공개 REST 로는 노출되지 않는다. 다시 찾아보지 말 것.
-// 대신 렌더러가 '실제로 채워 보낸 필드'를 기억해 다음부터 그것만 먼저 보여준다.
+// Jira 생성 화면 메타데이터는 프로젝트·이슈 타입별 입력 필드와 Jira 필수 여부를 제공한다.
+// Jira 사용자별 고정 필드는 공개 REST API로 읽을 수 없으므로, 화면 순서는 메타데이터를 따른다.
 
 // 저장해 둔 { 필드id: 값 } 을 Jira 가 받는 모양으로 바꾼다. 타입마다 모양이 다르다.
 function buildExtraFields(defs, values) {
@@ -296,7 +298,7 @@ function buildIssueBody({ project, issueType, summary, description, labels, extr
   }
   if (description) fields.description = description
   if (labels && labels.length) fields.labels = labels
-  Object.assign(fields, extra || {})   // 사용자가 고정해 둔 추가 필드
+  Object.assign(fields, extra || {})   // Jira 생성 메타데이터에서 받아 입력한 추가 필드
   return { fields }
 }
 
@@ -669,28 +671,46 @@ if (require.main === module) {
             allowedValues: [{ id: '10840', name: 'App-v53' }],
           },
           {
+            fieldId: 'components', name: '구성 요소', schema: { type: 'array', items: 'component' },
+            allowedValues: [{ id: '10841', name: 'Android' }],
+          },
+          {
+            fieldId: 'versions', name: '영향받는 버전', schema: { type: 'array', items: 'version' },
+            allowedValues: [{ id: '10842', name: 'App-v52' }],
+          },
+          { fieldId: 'environment', name: '환경', schema: { type: 'string' } },
+          {
             fieldId: 'priority', name: '우선 순위', required: true, schema: { type: 'priority' },
             allowedValues: [{ id: '3', name: 'Medium' }],
           },
-          { fieldId: 'assignee', name: '담당자', schema: { type: 'user' } },   // 지원 안 함 → 빠져야 한다
+          { fieldId: 'assignee', name: '담당자', required: true, schema: { type: 'user' } },
+          { fieldId: 'customfield_user', name: '검토자', required: true, schema: { type: 'user' } },
           { fieldId: 'issuelinks', name: '연결된 이슈', schema: { type: 'array', items: 'issuelinks' } },
         ],
       })
     }
     const fr = await listCreateFields(cfg2, 'PROJ', '10023')
     assert.ok(fr.ok, '필드 조회 실패: ' + fr.message)
-    assert.deepStrictEqual(fr.fields.map(f => f.id), ['customfield_10131', 'fixVersions', 'priority'],
+    assert.deepStrictEqual(fr.fields.map(f => f.id),
+      ['customfield_10131', 'fixVersions', 'components', 'versions', 'environment', 'priority'],
       '요약·설명·미지원 타입이 안 걸러졌다: ' + fr.fields.map(f => f.id))
+    assert.deepStrictEqual(fr.unsupportedRequired, ['검토자'], '지원하지 않는 필수 필드 안내가 누락됐다')
+    assert.strictEqual(fr.assigneeRequired, true, '담당자 필수 여부가 Jira 메타데이터와 다르다')
     assert.deepStrictEqual(fr.fields[0].options, [{ id: '10204', label: 'AOS' }, { id: '10205', label: 'Web' }])
     assert.strictEqual(fr.fields[1].options[0].label, 'App-v53', '버전은 name 을 라벨로 써야 한다')
+    assert.strictEqual(fr.fields[2].options[0].label, 'Android', '구성 요소 선택지가 누락됐다')
 
     // 타입별 직렬화 — 여기가 틀리면 Jira 가 400 을 뱉는다
     const extra = buildExtraFields(fr.fields, {
       customfield_10131: ['10204', '10205'], fixVersions: '10840', priority: '3',
+      components: '10841', versions: '10842', environment: 'Android 14',
     })
     assert.deepStrictEqual(extra, {
       customfield_10131: [{ id: '10204' }, { id: '10205' }],
       fixVersions: [{ id: '10840' }],
+      components: [{ id: '10841' }],
+      versions: [{ id: '10842' }],
+      environment: 'Android 14',
       priority: { id: '3' },
     }, '직렬화 모양이 다르다: ' + JSON.stringify(extra))
     assert.deepStrictEqual(buildExtraFields(fr.fields, { customfield_10131: [] }), {}, '빈 값은 빼야 한다')

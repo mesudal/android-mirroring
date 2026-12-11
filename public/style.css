@@ -221,15 +221,13 @@ nav button, nav .conn-badge { -webkit-app-region:no-drag; }
 .jira-row { display:flex; align-items:center; gap:10px; margin-bottom:10px; }
 .jira-row-label { width:110px; flex-shrink:0; font-size:12px; font-weight:600;
   overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-/* 필드 고정(핀) — Jira 의 '내 고정된 필드'를 앱에서 대신한다 */
-.pin-btn { flex-shrink:0; width:26px; height:26px; padding:0; display:flex; align-items:center;
-  justify-content:center; background:none; border:none; cursor:pointer; color:var(--muted);
-  border-radius:6px; }
-.pin-btn:hover { background:var(--surface2); color:var(--text); }
-.pin-btn.on { color:var(--accent); }
-.pin-btn i { font-size:15px; }
 .jira-row > .modal-input, .jira-row > .picker { flex:1; min-width:0; }
 .jira-row .modal-input { margin:0; }
+.jira-required { color:var(--red); }
+.jira-fields-help, .jira-fields-empty, .jira-fields-warning {
+  margin:8px 0; font-size:12px; line-height:1.5; color:var(--muted);
+}
+.jira-fields-warning { color:var(--red); }
 
 /* 입력이 아니라 고정값인 항목 */
 .jira-static { font:13px/1.4 ui-monospace,monospace; color:var(--muted); padding:10px 14px;
