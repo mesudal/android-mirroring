@@ -977,6 +977,7 @@ async function renderQaReady() {
 const qaAuto = {
   checklist: null, scenarios: [], scenarioErrors: [], accounts: [], latest: {},
   picked: new Set(), running: false, total: 0, done: 0, runId: '', curItem: '',
+  completedItems: new Set(),
   runs: [], run: null, ask: null,
   round: null,   // 회차 시트 (qa-round.js) — 이번 회차 범위·참고 메모·결과 붙여넣기
   // 실행 중 화면 표시: 역할 → 기기 시리얼, 이 항목이 쓰는 역할, 지금 조작 중인 역할, 판정 개수
@@ -985,6 +986,12 @@ const qaAuto = {
   lanes: {},
   // 실행 중 결과표: 진행 이벤트로 쌓는다 — { runId, order: [키], rows: { 키: 결과 행 } } (키 = 단계|ID)
   live: null,
+}
+function qaCountCompletion(completed, event) {
+  const key = `${event.lane || ''}|${event.phase || ''}|${event.itemId}`
+  if (completed.has(key)) return false
+  completed.add(key)
+  return true
 }
 const QA_LIVE_ID = '__live'
 const QA_RUNNING = '진행 중'
@@ -1486,6 +1493,7 @@ function onQaProgress(e) {
       qaAuto.total = e.total
       qaAuto.done = 0
       qaAuto.counts = {}
+      qaAuto.completedItems = new Set()
       qaAuto.roleSerial = e.devices || {}
       qaAuto.itemRoles = []
       qaAuto.activeDev = ''
@@ -1543,8 +1551,11 @@ function onQaProgress(e) {
       setQaProgress(`${qaAuto.curItem} — 사람 응답을 기다리는 중`)
       break
     case 'item-end':
-      qaAuto.done++
-      qaAuto.counts[e.status] = (qaAuto.counts[e.status] || 0) + 1
+      // IPC 재전달이 발생해도 같은 항목·단계·기기 완료를 진행 수에 두 번 더하지 않는다.
+      if (qaCountCompletion(qaAuto.completedItems, e)) {
+        qaAuto.done++
+        qaAuto.counts[e.status] = (qaAuto.counts[e.status] || 0) + 1
+      }
       if (e.lane && qaAuto.lanes[e.lane]) qaAuto.lanes[e.lane].step = ''
       setQaProgress(`${qaAuto.done}/${qaAuto.total} ${e.lane ? `[역할 ${e.lane} 기기] ` : ''}${e.itemId} → ${e.status}${e.reason ? ` (${e.reason.slice(0, 60)})` : ''}`)
       renderQaLaneMonitor()
