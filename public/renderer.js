@@ -3469,11 +3469,19 @@ function initDecoder(canvas, width, height) {
       withActiveDevice(device, () => {
       outputCount++
       if (outputCount <= 3) logToPanel(`[decoder] 출력 프레임 #${outputCount}: ${frame.codedWidth}×${frame.codedHeight}`)
-      // frame.codedWidth 는 H.264 매크로블록 정렬로 16 배수까지 올림된 값이다(606→608).
-      // 캔버스 크기에 그걸 쓰면 터치 좌표계가 어긋나 scrcpy 가 이벤트를 통째로 버린다
-      // ("Ignore positional event generated for size 608x1280"). meta 의 실제 크기를 쓴다.
-      const vw = state.videoWidth || frame.codedWidth
-      const vh = state.videoHeight || frame.codedHeight
+      // 접이식 기기는 펼침/접힘에 따라 스트림 해상도가 바뀔 수 있다.
+      // display 크기는 SPS 의 크롭을 반영하므로 coded 크기(매크로블록 정렬) 대신 쓴다.
+      const vw = frame.displayWidth || frame.codedWidth
+      const vh = frame.displayHeight || frame.codedHeight
+      if (vw !== state.videoWidth || vh !== state.videoHeight) {
+        state.videoWidth = vw
+        state.videoHeight = vh
+        state.aspectRatio = vw / vh
+        const resolution = slotElement(device, 'slotActivity')
+        if (resolution) resolution.title = `${vw}×${vh}`
+        changeScreenSize()
+        logToPanel(`[decoder] 화면 크기 변경: ${vw}×${vh}`)
+      }
 
       // 기기는 그대로 두고 우리 쪽에서만 돌려 그린다. 캔버스 해상도를 뒤집어 두면
       // CSS 의 object-fit:contain 이 알아서 레터박스를 잡아준다.
@@ -3501,11 +3509,10 @@ function initDecoder(canvas, width, height) {
     }
   })
 
-  // SPS에서 읽은 실제 프로파일: 67 64 00 20 → High Profile Level 3.2
+  // 크기는 스트림의 SPS에서 결정한다. 설정 시 초기 해상도로 고정하면
+  // 화면 접힘/펼침 뒤 해상도가 바뀐 H.264 프레임을 거부할 수 있다.
   videoDecoder.configure({
     codec: 'avc1.640020',
-    codedWidth: canvas.width,
-    codedHeight: canvas.height,
     optimizeForLatency: true,
   })
   logToPanel(`[decoder] 초기화: ${canvas.width}×${canvas.height}, codec=avc1.640020, state=${videoDecoder.state}`)
