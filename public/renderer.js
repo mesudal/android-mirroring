@@ -1279,9 +1279,30 @@ function setQaRunningUI(running) {
   if (prog) prog.hidden = !running
   const global = document.getElementById('qaGlobalBar')
   if (global) global.hidden = !running
+  if (running) setQaProgressDetailsExpanded(true)
   if (!running) { qaAuto.roleSerial = {}; qaAuto.itemRoles = []; qaAuto.activeDev = ''; qaAuto.lanes = {} }
   renderQaRoleBadges()
   renderQaLaneMonitor()
+}
+
+function setQaProgressDetailsExpanded(expanded) {
+  const bar = document.getElementById('qaGlobalBar')
+  const details = document.getElementById('qaGlobalDetails')
+  const toggle = document.getElementById('qaGlobalToggle')
+  if (!bar || !details || !toggle) return
+  details.hidden = !expanded
+  bar.classList.toggle('collapsed', !expanded)
+  toggle.setAttribute('aria-expanded', String(expanded))
+  const label = expanded ? '진행 세부정보 접기' : '진행 세부정보 펼치기'
+  toggle.setAttribute('aria-label', label)
+  toggle.title = label
+  const icon = toggle.querySelector('i')
+  if (icon) icon.className = `ti ${expanded ? 'ti-chevron-down' : 'ti-chevron-up'}`
+}
+
+function toggleQaProgressDetails() {
+  const expanded = document.getElementById('qaGlobalToggle')?.getAttribute('aria-expanded') !== 'true'
+  setQaProgressDetailsExpanded(expanded)
 }
 
 // 미러링 화면의 기기 칸에 "QA 역할 A · 조작 중" 을 붙인다. 화면의 기기 칸 이름(기기 A/B/C)과

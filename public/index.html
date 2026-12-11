@@ -1174,9 +1174,14 @@
       <span class="qa-global-counts" id="qaGlobalCounts"></span>
       <button class="btn-sm" onclick="openQaPageFromBar()" title="지금 실행의 결과표 — 항목마다 진행 중·Pass·Fail 과 사유·증거를 봅니다"><i class="ti ti-list-check"></i>결과</button>
       <button class="btn-sm" onclick="stopQaRun()" title="기다리던 단계를 끊고, 정리 단계를 짧게 마친 뒤 멈춥니다"><i class="ti ti-player-stop"></i>중단</button>
+      <button class="btn-sm qa-global-toggle" id="qaGlobalToggle" type="button" aria-expanded="true"
+        aria-controls="qaGlobalDetails" aria-label="진행 세부정보 접기" title="진행 세부정보 접기"
+        onclick="toggleQaProgressDetails()"><i class="ti ti-chevron-down"></i></button>
     </div>
-    <div class="qa-lane-monitor" id="qaGlobalLanes" hidden></div>
-    <div class="qa-run-bar"><div id="qaGlobalFill"></div></div>
+    <div id="qaGlobalDetails">
+      <div class="qa-lane-monitor" id="qaGlobalLanes" hidden></div>
+      <div class="qa-run-bar"><div id="qaGlobalFill"></div></div>
+    </div>
   </div>
 
   <div class="overlay update-overlay" id="updateOverlay">
