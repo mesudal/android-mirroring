@@ -195,10 +195,11 @@ async function listCreateFields(cfg, projectKey, issueTypeId) {
     // 앱이 이미 따로 채우는 것과 별도 입력 UI가 있는 담당자만 제외한다.
     const skip = new Set([
       'summary', 'description', 'project', 'issuetype', 'attachment', 'parent', 'issuelinks',
-      'assignee',
+      'assignee', 'reporter',
     ])
     const createFields = r.body.values || r.body.fields || []
     const assignee = createFields.find(f => (f.fieldId || f.key) === 'assignee')
+    const reporter = createFields.find(f => (f.fieldId || f.key) === 'reporter')
     const available = createFields
       .filter(f => !skip.has(f.fieldId || f.key))
       .map(f => ({
@@ -215,7 +216,14 @@ async function listCreateFields(cfg, projectKey, issueTypeId) {
     const unsupportedRequired = available
       .filter(f => f.required && !SUPPORTED_FIELD_TYPES.has(f.kind))
       .map(f => f.name)
-    return { ok: true, fields, unsupportedRequired, assigneeRequired: !!(assignee && assignee.required) }
+    return {
+      ok: true,
+      fields,
+      unsupportedRequired,
+      assigneeRequired: !!(assignee && assignee.required),
+      reporterPresent: !!reporter,
+      reporterRequired: !!(reporter && reporter.required),
+    }
   } catch (e) {
     return { ok: false, message: `필드 조회 실패: ${e.message}` }
   }
@@ -260,6 +268,27 @@ async function searchAssignable(cfg, projectKey, query) {
     return { ok: true, users }
   } catch (e) {
     return { ok: false, message: `담당자 조회 실패: ${e.message}` }
+  }
+}
+
+async function searchUsers(cfg, query) {
+  const miss = missingFields(cfg)
+  if (miss) return { ok: false, message: miss }
+  try {
+    const r = await jiraFetch(cfg,
+      `/rest/api/3/user/search?query=${encodeURIComponent(query || '')}&maxResults=50`)
+    if (!r.ok) return { ok: false, message: errText(r), status: r.status }
+    const users = (Array.isArray(r.body) ? r.body : [])
+      .filter(u => u.accountId && u.active !== false)
+      .map(u => ({
+        accountId: u.accountId,
+        name: u.displayName || u.emailAddress || u.accountId,
+        avatarUrl: (u.avatarUrls || {})['24x24'] || (u.avatarUrls || {})['32x32'] || '',
+      }))
+    await Promise.all(users.map(async u => { u.avatar = await fetchAvatar(cfg, u.avatarUrl) }))
+    return { ok: true, users }
+  } catch (e) {
+    return { ok: false, message: `보고자 조회 실패: ${e.message}` }
   }
 }
 
@@ -522,7 +551,7 @@ function baseCacheClearForTest() { baseCache.clear(); cloudIdCache.clear() }
 
 module.exports = {
   DEFAULT_SITE, authHeader, apiBase, errText, missingFields, buildIssueBody,
-  createIssue, attachFile, safeAttachName, attachmentMarkup, setDescription, testConn, listIssueTypes, listCreateFields, buildExtraFields, searchAssignable, pingAuth,
+  createIssue, attachFile, safeAttachName, attachmentMarkup, setDescription, testConn, listIssueTypes, listCreateFields, buildExtraFields, searchAssignable, searchUsers, pingAuth,
   listBoards, listSprints, pickActiveSprint, resolveSprint, addIssueToSprint,
 }
 
@@ -684,6 +713,7 @@ if (require.main === module) {
             allowedValues: [{ id: '3', name: 'Medium' }],
           },
           { fieldId: 'assignee', name: '담당자', required: true, schema: { type: 'user' } },
+          { fieldId: 'reporter', name: '보고자', required: true, schema: { type: 'user' } },
           { fieldId: 'customfield_user', name: '검토자', required: true, schema: { type: 'user' } },
           { fieldId: 'issuelinks', name: '연결된 이슈', schema: { type: 'array', items: 'issuelinks' } },
         ],
@@ -696,6 +726,8 @@ if (require.main === module) {
       '요약·설명·미지원 타입이 안 걸러졌다: ' + fr.fields.map(f => f.id))
     assert.deepStrictEqual(fr.unsupportedRequired, ['검토자'], '지원하지 않는 필수 필드 안내가 누락됐다')
     assert.strictEqual(fr.assigneeRequired, true, '담당자 필수 여부가 Jira 메타데이터와 다르다')
+    assert.strictEqual(fr.reporterPresent, true, '보고자 필드가 누락됐다')
+    assert.strictEqual(fr.reporterRequired, true, '보고자 필수 여부가 Jira 메타데이터와 다르다')
     assert.deepStrictEqual(fr.fields[0].options, [{ id: '10204', label: 'AOS' }, { id: '10205', label: 'Web' }])
     assert.strictEqual(fr.fields[1].options[0].label, 'App-v53', '버전은 name 을 라벨로 써야 한다')
     assert.strictEqual(fr.fields[2].options[0].label, 'Android', '구성 요소 선택지가 누락됐다')
@@ -717,6 +749,17 @@ if (require.main === module) {
     assert.deepStrictEqual(
       buildExtraFields([{ id: 'labels', kind: 'array:string' }], { labels: 'qa, mirror' }),
       { labels: ['qa', 'mirror'] }, '레이블은 문자열 배열이다')
+
+    baseCacheClearForTest()
+    global.fetch = async url => {
+      if (url.includes('/rest/api/3/user/search?query=reporter')) {
+        return mk(200, [{ accountId: 'reporter-1', displayName: '보고자 사용자', active: true }])
+      }
+      return mk(404, {})
+    }
+    const reporterSearch = await searchUsers(cfg2, 'reporter')
+    assert.ok(reporterSearch.ok, '보고자 검색 실패: ' + reporterSearch.message)
+    assert.deepStrictEqual(reporterSearch.users.map(u => [u.accountId, u.name]), [['reporter-1', '보고자 사용자']])
 
     // 추가 필드가 생성 본문에 합쳐지는지
     const body2 = buildIssueBody({ project: 'A', issueType: '버그', summary: 's', extra })

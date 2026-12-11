@@ -4589,6 +4589,8 @@ let jiraFieldDefs = []     // [{ id, name, kind, options, required }]
 let jiraFieldValues = {}   // { 필드id: 값 }
 let jiraFieldUnsupportedRequired = []
 let jiraAssigneeRequired = false
+let jiraReporterPresent = false
+let jiraReporterRequired = false
 let jiraFieldsRequest = 0
 
 // 이슈 타입에 맞는 생성 필드를 모두 표시하고, Jira가 필수로 지정한 값만 발행 전에 검사한다.
@@ -4602,8 +4604,14 @@ async function refreshJiraFields() {
   jiraFieldDefs = []
   jiraFieldUnsupportedRequired = []
   jiraAssigneeRequired = false
+  jiraReporterPresent = false
+  jiraReporterRequired = false
   const assigneeRequired = $('jiraAssigneeRequired')
+  const reporterRow = $('jiraReporterRow')
+  const reporterRequired = $('jiraReporterRequired')
   if (assigneeRequired) assigneeRequired.hidden = true
+  if (reporterRow) reporterRow.style.display = 'none'
+  if (reporterRequired) reporterRequired.hidden = true
   if (!key || !typeId || !jiraCfgCache.hasToken) {
     box.textContent = '프로젝트와 이슈 유형의 Jira 필드 정보를 확인할 수 없습니다.'
     return
@@ -4620,7 +4628,11 @@ async function refreshJiraFields() {
   jiraFieldDefs = r.fields
   jiraFieldUnsupportedRequired = r.unsupportedRequired || []
   jiraAssigneeRequired = !!r.assigneeRequired
+  jiraReporterPresent = !!r.reporterPresent
+  jiraReporterRequired = !!r.reporterRequired
   if (assigneeRequired) assigneeRequired.hidden = !jiraAssigneeRequired
+  if (reporterRow) reporterRow.style.display = jiraReporterPresent ? 'flex' : 'none'
+  if (reporterRequired) reporterRequired.hidden = !jiraReporterRequired
   renderJiraFieldRows()
 }
 
@@ -4687,6 +4699,25 @@ async function loadAssignees(q = '') {
   setPickerItems('jiraMAssignee',
     r.users.map(u => ({ value: u.accountId, label: u.name, icon: u.avatar })),
     pickerValue('jiraMAssignee'), null, false, true)
+}
+
+let reporterTimer = null
+let reporterSearchSeq = 0
+
+function searchReporter(q) {
+  clearTimeout(reporterTimer)
+  const seq = ++reporterSearchSeq
+  reporterTimer = setTimeout(() => loadReporters(q, seq), 250)
+}
+
+async function loadReporters(q, seq) {
+  const r = await window.db.jiraUsers(q)
+  if (seq !== reporterSearchSeq) return
+  if (!r.ok) { jiraAuthCheck(r, '보고자 조회'); return }
+  if (!r.users.length) return
+  setPickerItems('jiraMReporter',
+    r.users.map(u => ({ value: u.accountId, label: u.name, icon: u.avatar })),
+    pickerValue('jiraMReporter'), null, false, true)
 }
 
 // 지금 화면에 입력된 값만 모은다 (빈 값은 buildExtraFields 가 걸러낸다).
@@ -5170,6 +5201,9 @@ async function openJiraModal(fromIssue = false, fromQa = false) {
   const seed = draft?.assignee
     ? [{ value: draft.assignee, label: draft.assigneeName || draft.assignee, icon: draft.assigneeIcon || '' }] : []
   setPickerItems('jiraMAssignee', seed, draft?.assignee || '', null, false, true)
+  const reporterSeed = draft?.reporter
+    ? [{ value: draft.reporter, label: draft.reporterName || draft.reporter, icon: draft.reporterIcon || '' }] : []
+  setPickerItems('jiraMReporter', reporterSeed, draft?.reporter || '', null, false, true)
   loadAssignees()
   if (draft) {
     if (draft.video) { jiraVideoPath = draft.video; setText('jiraMVideo', draft.video.split(/[\\/]/).pop()); const b = $('jiraMVideoClear'); if (b) b.style.display = '' }
@@ -5196,6 +5230,9 @@ function saveJiraDraft() {
       // 이름·사진까지 저장한다 — accountId 만 들고 있으면 복원했을 때 이름표가 원시 id 로 보인다
       assigneeName: $('jiraMAssignee')?.querySelector('.picker-label')?.textContent || '',
       assigneeIcon: (pickerItems.jiraMAssignee || []).find(i => i.value === pickerValue('jiraMAssignee'))?.icon || '',
+      reporter: pickerValue('jiraMReporter'),
+      reporterName: $('jiraMReporter')?.querySelector('.picker-label')?.textContent || '',
+      reporterIcon: (pickerItems.jiraMReporter || []).find(i => i.value === pickerValue('jiraMReporter'))?.icon || '',
       video: jiraVideoPath,
       shot: !!$('jiraMShot')?.checked,
       log: !!$('jiraMLog')?.checked,
@@ -5260,6 +5297,11 @@ async function submitJira() {
     togglePicker('jiraMAssignee')
     return
   }
+  if (jiraReporterRequired && !pickerValue('jiraMReporter')) {
+    showToast('보고자를 선택해 주세요', true)
+    togglePicker('jiraMReporter')
+    return
+  }
 
   const fieldValues = collectJiraFieldValues()
   const missingField = jiraFieldDefs.find(f => f.required &&
@@ -5280,6 +5322,7 @@ async function submitJira() {
     issueType: v('jiraMType') || '버그',
     summary: v('jiraMSummary'), description: $('jiraMDesc')?.value || '',
     assigneeId: pickerValue('jiraMAssignee'),
+    reporterId: jiraReporterPresent ? pickerValue('jiraMReporter') : '',
     fieldDefs: jiraFieldDefs, fieldValues,
     attachShot: !!$('jiraMShot')?.checked,
     attachLog: !!$('jiraMLog')?.checked,

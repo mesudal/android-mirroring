@@ -957,6 +957,20 @@
         </div>
       </div>
 
+      <div class="jira-row" id="jiraReporterRow" style="display:none">
+        <span class="jira-row-label">보고자 <b id="jiraReporterRequired" class="jira-required" hidden>*</b></span>
+        <div class="picker" id="jiraMReporter">
+          <button type="button" class="picker-btn" onclick="togglePicker('jiraMReporter')">
+            <span class="picker-label">선택 안 함</span><i class="ti ti-chevron-down"></i>
+          </button>
+          <div class="picker-panel">
+            <input type="text" class="picker-search" placeholder="이름으로 검색"
+              oninput="searchReporter(this.value)">
+            <div class="picker-list"></div>
+          </div>
+        </div>
+      </div>
+
       <input type="text" id="jiraMSummary" class="modal-input" placeholder="제목" style="margin-bottom:10px">
       <textarea id="jiraMDesc" class="modal-input jira-desc" spellcheck="false"></textarea>
 

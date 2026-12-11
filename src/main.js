@@ -884,6 +884,9 @@ ipcMain.handle('jira:issue-types', (_, projectKey) => jira.listIssueTypes(loadJi
 ipcMain.handle('jira:assignable', (_, { projectKey, query }) =>
   jira.searchAssignable(loadJiraCfg(), projectKey, query))
 
+ipcMain.handle('jira:users', (_, query) =>
+  jira.searchUsers(loadJiraCfg(), query))
+
 ipcMain.handle('jira:fields', (_, { projectKey, issueTypeId }) =>
   jira.listCreateFields(loadJiraCfg(), projectKey, issueTypeId))
 
@@ -897,6 +900,7 @@ ipcMain.handle('jira:create', async (_, issue) => {
   // 등록 팝업에서 고른 추가 필드를 Jira 모양으로 바꿔 같이 보낸다
   const extra = jira.buildExtraFields(issue.fieldDefs, issue.fieldValues)
   if (issue.assigneeId) extra.assignee = { accountId: issue.assigneeId }
+  if (issue.reporterId) extra.reporter = { accountId: issue.reporterId }
   const r = await jira.createIssue(cfg, { ...issue, project: issue.project || cfg.project, extra })
   if (!r.ok) return r
 
