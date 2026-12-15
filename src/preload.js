@@ -114,6 +114,8 @@ contextBridge.exposeInMainWorld('db', {
   jiraBoards: (projectKey) => ipcRenderer.invoke('jira:boards', projectKey),
   jiraSprints: (boardId) => ipcRenderer.invoke('jira:sprints', boardId),
   jiraCreate: (issue) => ipcRenderer.invoke('jira:create', issue),
+  jiraSearch: (opts) => ipcRenderer.invoke('jira:search', opts),
+  jiraComment: (opts) => ipcRenderer.invoke('jira:comment', opts),
   jiraOpen: (url) => ipcRenderer.invoke('jira:open', url),
 
   // 현재 앱 / 기기 정보

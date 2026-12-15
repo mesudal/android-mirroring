@@ -7,10 +7,25 @@
 //   - 시나리오가 이 앱 타입 대상이 아님(variants) → Skipped
 //   - 필요한 역할의 기기가 배정되지 않음 → Blocked (기기 부족)
 //   - 사전 조건(pre) 실패 → Blocked
-//   - 본 절차(steps) 실패 → Fail. 실패 순간의 스크린샷·화면 구조를 남긴다
+//   - 본 절차(steps) 실패 → Fail. 실패 순간의 스크린샷·화면 구조(계정 값·비밀번호 칸은 가림)를 남긴다
+//     단 adb 가 끝내 기기를 못 찾아 실패한 것(드라이버의 "기기 연결 끊김")은 앱 문제가 아니라 Blocked(환경)
 //   - 실행 중 앱이 죽음(logcat 의 FATAL EXCEPTION / ANR) → Fail (크래시)
 //   - teardown 은 성공·실패·중단과 상관없이 항상 돈다. 시나리오가 끈 네트워크는 그래도 켜져 있지 않으면 되돌린다
+//     권한·다른 앱 위에 표시·위치도 항목에서 처음 바꾸기 전 상태를 읽어 두고, teardown 뒤에도 다르면 되돌린다
 //   - 시나리오가 없는 항목은 체크리스트 문구를 띄워 사람이 판정한다 (끄면 To do)
+//   - 사람이 "확인 필요" 로 답하면 To do + hold:true (다음 실행의 기본 범위에 다시 든다)
+//   - 통과 뒤 안정 확인(settle, 기본 끔): 본 절차가 통과하면 정해진 시간 동안 크래시·앱 이탈·오류 팝업을 지켜본다.
+//     보이면 Fail "통과 뒤 N초 안에 …" (외부 QA 지침 §7.1: 기대 결과 직후 같은 흐름에서 진행을 막으면 Fail)
+//   - 자동으로 확인하지 못한 기대(unverified): 통과 뒤 사람에게 묻는다. 물을 수 없으면 To do + hold(확인 필요)
+//
+// 결과 종류 (상태 글자는 그대로 두고 따로 남긴다 — 시트에 쓸지·결과표에서 어떻게 묶을지 고르는 데 쓴다)
+//   blockKind  env  환경: 역할 기기 없음·테스트 계정 없음·기기 연결 끊김·APK 설치 실패
+//              tool 도구: 실행기 예외(시나리오·실행기 쪽 문제)
+//              app  앱: 사람이 진행 불가(Blocked)로 응답
+//              pre  사전 조건(pre) 실패
+//   skipKind   na    적용 대상 아님(iOS 전용·variants·적용 앱·실행 방식 "해당 없음")
+//              human 사람이 건너뜀
+//              step  시나리오의 skip 단계
 //
 // 업데이트 테스트 (run({ update: true }))
 //   기존 버전 설치 → update:'before'|'both' 시나리오 → 업데이트 설치(데이터 유지) → 나머지 전부
@@ -19,13 +34,22 @@
 const qx = require('./qa-xml')
 const { expandSteps, bindStep } = require('./qa-scenario')
 const { isIosOnly, appliesTo, execKind } = require('./qa-checklist')
+const { isDisconnectMessage, filterNotifs } = require('./qa-driver')
 
-const DEFAULT_TIMEOUT = { visible: 10000, gone: 3000, poll: 5000 }
+const DEFAULT_TIMEOUT = { visible: 10000, gone: 3000, poll: 5000, notification: 30000, log: 10000, logAbsent: 3000, any: 10000 }
+const NOTIF_POLL_MS = 3000   // 알림 판정은 dumpsys notification 이 무거워 다른 판정(pollMs)보다 띄엄띄엄 본다
 const ACTION_SETTLE_MS = 300     // 동작 뒤 화면이 바뀔 틈. 판정 단계는 어차피 기다리며 다시 본다
 const STOP_CLEANUP_WAIT_MS = 3000   // 중단 뒤 정리(teardown) 단계의 기다림 하나당 상한
+const STABLE_POLL_MS = 2500     // 통과 뒤 안정 확인에서 다시 보는 간격 (앞 화면·덤프를 매번 읽는다)
 
 class StopRun extends Error {}           // 사용자가 전체 실행을 멈췄다
-class ItemBlocked extends Error {}       // 사람이 이 항목을 Blocked 로 판정했다
+class ItemBlocked extends Error {        // 사람이 이 항목을 Blocked 로 판정했다 (__skip__ / __hold__ 는 건너뜀 / 확인 필요)
+  constructor(message, kind = '') { super(message); this.kind = kind }
+}
+
+// 앱 문제가 아니라 환경(기기 연결 끊김·계정 없음·기기 없음) 때문에 실패한 단계인지
+const ENV_FAIL_RE = /테스트 계정이 배정되지 않았습니다|변수 \$accounts?\.[A-Za-z0-9_.]+ 의 값이 없습니다|에 기기가 배정되지 않았습니다/
+function isEnvFailure(msg) { return isDisconnectMessage(msg) || ENV_FAIL_RE.test(String(msg || '')) }
 
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 
@@ -45,6 +69,55 @@ function detectCrash(lines, pkg) {
   return ''
 }
 
+// ── 앱 로그 판정 (expect:'log') — 순수 함수 ──
+// 로그 판정의 정규식을 정한다. rules = { events: { 이름: 정규식 }, ignore: [정규식] } (qa-apps logRulesFor)
+// → { ok:true, re, ignore: [RegExp], what } / { ok:false, message }
+// 앱 로그 이벤트(logEvents)는 앱이 logcat 에 남기는 줄이다. 배포 빌드는 남기지 않는다 —
+// 단체 사용자 1.0.14(60) 배포본은 송신 24세션 동안 앱 프로세스 줄이 GC 경고 4줄뿐이었다(SM-G781N, 2026-12-15 실측).
+const APP_LOG_HINT = ' — 앱 로그가 없는 배포 빌드일 수 있습니다(dev APK 로 돌려야 함)'
+const APP_LOG_HINT_ABSENT = ' (배포 빌드는 앱 로그를 남기지 않아 늘 통과합니다)'
+function logRuleOf(step, rules = {}) {
+  const ignore = []
+  for (const src of rules.ignore || []) { try { ignore.push(new RegExp(src)) } catch { } }
+  if (step.event !== undefined) {
+    const src = (rules.events || {})[step.event]
+    if (!src) {
+      const names = Object.keys(rules.events || {})
+      return { ok: false, message: `이 앱에 없는 로그 이벤트: ${step.event}${names.length ? ` (있는 것: ${names.join(', ')})` : ' — 이 앱에는 로그 이벤트 사전이 없습니다(qa-apps.js logEvents)'}` }
+    }
+    try { return { ok: true, re: new RegExp(src), ignore, what: `이벤트 ${step.event}`, appLog: true } } catch (e) { return { ok: false, message: `로그 이벤트 ${step.event} 정규식 오류: ${e.message}` } }
+  }
+  try { return { ok: true, re: new RegExp(step.match), ignore, what: `/${step.match}/` } } catch (e) { return { ok: false, message: `match 정규식 오류: ${e.message}` } }
+}
+
+// 줄 배열에서 re 에 맞고 ignore 어느 것에도 안 맞는 줄. 빈 줄은 뺀다.
+function matchLogLines(lines, re, ignore = []) {
+  const out = []
+  for (const l of lines || []) {
+    if (!l || !re.test(l)) continue
+    if (ignore.some(x => x.test(l))) continue
+    out.push(l)
+  }
+  return out
+}
+
+// 로그 판정 구간의 시작 표시(logcat mark).
+//   item   = 항목 시작 때 표시 / action = 직전 동작 단계 시작 때(없으면 항목 시작) / step = now(이 판정 시작 때 읽은 값)
+// 표시가 없으면 null
+function logStartMark(since, { itemMarks = {}, actionMarks = {} } = {}, dev, now) {
+  let m
+  if (since === 'item') m = itemMarks[dev]
+  else if (since === 'step') m = now
+  else m = actionMarks[dev] !== undefined ? actionMarks[dev] : itemMarks[dev]
+  return m === undefined || m === null ? null : m
+}
+
+// 직전 동작 표시를 새로 잡지 않는 동작 — 기다림·기록·키보드 내리기 (tap 직후 sleep 을 둬도 tap 뒤 로그가 구간에 남게)
+const NO_ACTION_MARK = new Set(['sleep', 'random', 'skip', 'save', 'snapshot', 'hideKeyboard'])
+
+const LOG_SINCE_TXT = { item: '항목 시작 뒤', action: '직전 동작 뒤', step: '이 판정 시작 뒤' }
+const logLine = l => String(l).trim().slice(0, 200)
+
 // 로그·진행 표시에 쓰는 단계 이름. 입력 값은 찍지 않는다 (비밀번호일 수 있다).
 function describeStep(step) {
   if (!step) return '?'
@@ -58,8 +131,39 @@ function describeStep(step) {
   if (step.do === 'type') parts.push(`(${String(step.value ?? '').length}자)`)
   if (step.message) parts.push(String(step.message).slice(0, 40))
   if (step.contains) parts.push(step.contains)
+  for (const k of ['channel', 'titleContains', 'textContains']) if (step[k]) parts.push(`${k === 'channel' ? '' : k === 'titleContains' ? '제목:' : '내용:'}${String(step[k]).slice(0, 30)}`)
+  if (step.expect === 'log') parts.push(step.event ? `이벤트:${step.event}` : `/${String(step.match ?? '').slice(0, 40)}/`, step.absent ? '없어야 함' : '', step.count > 1 ? `${step.count}건 이상` : '')
+  if (step.expect === 'any') parts.push(`(${(step.of || []).map(o => o.expect === 'log' ? `log:${o.event || '정규식'}` : o.expect).join(' | ')})`)
+  if (step.since) parts.push(`since:${step.since}`)
   if (step.name) parts.push(step.name)
   return parts.filter(Boolean).join(' ')
+}
+
+// 숫자 판정용: 글자에서 숫자 하나를 뽑는다. match(정규식)가 있으면 그 첫 괄호(없으면 맞은 전체)에서,
+// 없으면 글자 전체에서 첫 숫자. 천 단위 쉼표는 무시한다. 못 뽑으면 null.
+//   "공용 사용자 4 / 50명" → 4,  match "/\\s*(\\d+)" → 50,  "참여자 (7)" → 7
+function extractNumber(text, match) {
+  let src = String(text ?? '')
+  if (match) {
+    const m = new RegExp(match).exec(src)
+    if (!m) return null
+    src = m[1] ?? m[0]
+  }
+  const n = /-?\d[\d,]*(?:\.\d+)?/.exec(src)
+  if (!n) return null
+  const v = Number(n[0].replace(/,/g, ''))
+  return Number.isFinite(v) ? v : null
+}
+
+const NUMBER_OP = { eq: '==', ne: '!=', gt: '>', ge: '>=', lt: '<', le: '<=' }
+
+// 증거 XML 에서 가릴 값: 배정된 계정의 모든 글자 값 + random 으로 만든 값(임시 사용자 비밀번호일 수 있다)
+function secretValues(roles, extra = []) {
+  const out = []
+  for (const r of Object.values(roles || {})) {
+    for (const v of Object.values(r?.account || {})) if (typeof v === 'string' || typeof v === 'number') out.push(String(v))
+  }
+  return [...out, ...extra]
 }
 
 const visibleLabels = nodes => [...new Set((nodes || []).filter(n => n.visible && n.label).map(n => n.label.trim()).filter(Boolean))]
@@ -86,12 +190,13 @@ function compare(op, a, b) {
 //   installApk(kind) → Promise<{ ok, message, skipped }>   kind = 'base' | 'update'
 // }
 function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options = {} }) {
-  const opts = { manualForUnscripted: true, launchUnscripted: true, settleMs: ACTION_SETTLE_MS, pollMs: 700, stopCleanupMs: STOP_CLEANUP_WAIT_MS, ...options }
+  const opts = { manualForUnscripted: true, launchUnscripted: true, settleMs: ACTION_SETTLE_MS, pollMs: 700, stablePollMs: STABLE_POLL_MS, askUnverified: true, notifPollMs: NOTIF_POLL_MS, stopCleanupMs: STOP_CLEANUP_WAIT_MS, ...options }
   const progress = e => { try { hooks.progress?.(e) } catch { } }
   let stopped = false
   let inTeardown = false   // teardown 중에는 멈춤 요청이 와도 끝까지 돌린다 (되돌리기를 반만 하면 기기가 이상한 상태로 남는다)
   const runVars = {}       // $var.<이름> — save 로 저장, 실행 전체에서 이어진다
   const snapshots = {}     // 이름 → { dev, labels } — 업데이트 전 단계에서 저장해 후 단계에서 비교
+  const randomValues = []  // random 으로 만든 값 — 증거 XML 에서 가린다
 
   const checkStop = () => { if (stopped && !inTeardown) throw new StopRun('중단됨') }
 
@@ -110,7 +215,7 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
   }
 
   // cond() 가 { done:true } 를 줄 때까지 반복. 마지막 결과를 돌려준다.
-  async function poll(cond, timeout) {
+  async function poll(cond, timeout, interval = opts.pollMs) {
     const until = Date.now() + timeout
     const cancel = stopCancel()
     let last
@@ -118,10 +223,50 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
       checkStop()
       last = await cond()
       if (last.done || cancel()) return last
-      if (Date.now() + opts.pollMs > until) return last
-      await sleep(opts.pollMs)
+      if (Date.now() + interval > until) return last
+      await sleep(interval)
     }
   }
+
+  // 알림 기준 시점: 기기 시각 + 그때 떠 있던 알림 key. 알림을 올린 시각을 못 읽으면 key 로 새 알림을 가린다.
+  async function notifBaseline(d, pkg) {
+    const t = typeof d.deviceNowMs === 'function' ? await d.deviceNowMs() : { ok: false, message: '기기 시각 읽기 없음' }
+    const l = await d.notificationList(pkg)
+    return {
+      nowMs: t.ok ? t.ms : null,
+      keys: l.ok ? l.list.map(n => n.key) : null,
+      message: [t.ok ? '' : t.message, l.ok ? '' : l.message].filter(Boolean).join(' / '),
+    }
+  }
+
+  // since:'item' 알림 판정이 있는 항목만 시작 때 기준을 잡는다 — 없는 항목은 adb 를 더 부르지 않는다
+  async function captureItemNotifBase(ctx, list) {
+    const leaves = []
+    const walk = arr => {
+      for (const st of arr || []) {
+        if (!st || typeof st !== 'object') continue
+        if (st.parallel) for (const b of st.parallel) walk(Array.isArray(b) ? b : [b])
+        if (st.then) walk(st.then)
+        if ((st.expect === 'notification' || st.expect === 'noNotification') && st.since === 'item') leaves.push(st)
+      }
+    }
+    walk(list)
+    for (const st of leaves) {
+      let b
+      // 기준에는 dev·pkg 만 필요하다 — 걸러 낼 글자($var 등)는 항목 중에 save 로 채워질 수 있어 여기서 풀지 않는다(execStep 이 그때 푼다)
+      try { b = bindStep({ dev: st.dev, pkg: st.pkg }, { dev: st.dev, accounts: ctx.accounts, pkgs: ctx.pkgs, vars: ctx.vars }) } catch { continue }
+      const role = roles[b.dev]
+      if (!role) continue
+      const p = b.pkg || role.pkg
+      const key = `${b.dev}|${p}`
+      if (ctx.notifBase[key]) continue
+      try { ctx.notifBase[key] = await notifBaseline(role.driver, p) } catch (e) { ctx.notifBase[key] = { nowMs: null, keys: null, message: e.message } }
+    }
+  }
+
+  const notifFilterOf = s => ({ channel: s.channel, titleContains: s.titleContains, textContains: s.textContains, textMatches: s.textMatches })
+  const notifWhat = s => [s.channel && `채널 ${s.channel}`, s.titleContains && `제목 "${s.titleContains}"`, s.textContains && `내용 "${s.textContains}"`, s.textMatches && `내용 /${s.textMatches}/`].filter(Boolean).join(', ') || '조건 없음'
+  const notifLabel = n => `[${n.channel || '?'}] ${String(n.title ?? '')} — ${String(n.text ?? n.bigText ?? '')}`.slice(0, 80)
 
   function roleOf(dev) {
     const r = roles[dev]
@@ -185,15 +330,21 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
     const s = bindStep(step, { dev: step.dev, accounts: ctx.accounts, pkgs: ctx.pkgs, vars: ctx.vars })
     const name = s.do || s.expect
 
+    // 로그 판정 since:'action' 의 구간 시작 — 동작(사람에게 맡기는 prompt 포함) 직전에 모든 역할의 logcat 위치를 적어 둔다
+    if (s.do && !NO_ACTION_MARK.has(name) && hooks.logcat && ctx.actionMarks) {
+      for (const dev of Object.keys(roles)) { try { ctx.actionMarks[dev] = hooks.logcat.mark(dev) } catch { } }
+    }
+
     // 기기를 쓰지 않는 단계
     if (name === 'sleep') { await wait(s.ms); return { ok: true, message: `${s.ms}ms 대기` } }
     if (name === 'prompt' || name === 'ask') return ask(s, ctx)
-    if (name === 'skip') { ctx.skipped = s.message; throw new ItemBlocked('__skip__') }
+    if (name === 'skip') { ctx.skipped = s.message; ctx.skipKind = 'step'; throw new ItemBlocked('__skip__') }
     if (name === 'random') {
       const abc = 'abcdefghijkmnpqrstuvwxyz23456789'
       let v = String(s.prefix || '')
       for (let i = 0; i < (s.len || 8); i++) v += abc[Math.floor(Math.random() * abc.length)]
       ctx.vars[s.name] = v
+      randomValues.push(v)
       return { ok: true, message: `$var.${s.name} = 임의 값 ${v.length}자` }
     }
 
@@ -222,15 +373,29 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
         }
         case 'scrollTo': r = await d.scrollFind(s.sel, { direction: s.direction || 'down', maxSwipes: s.maxSwipes ?? 8 }); break
         case 'type': {
-          if (s.sel) { const t = await d.tap(s.sel, waitOpts); if (!t.ok) { r = t; break } await sleep(opts.settleMs) }
+          let field = null
+          if (s.sel) { const t = await d.tap(s.sel, waitOpts); if (!t.ok) { r = t; break } field = t.node || null; await sleep(opts.settleMs) }
+          // clear: 지금 칸 글자 수 + 여유만큼 지운다. 칸을 모르면(sel 없음) 30
+          if (s.clear) {
+            const n = field ? String(field.text || field.label || '').length + 4 : 30
+            const c = await d.clearField(n)
+            if (!c.ok) { r = c; break }
+          }
           r = await d.type(s.value)
           if (r.ok && s.sel && /[A-Za-z]/.test(String(s.value))) r = await retypeIfHangul(d, s, r)
           break
         }
         case 'key': r = await d.key(s.key); break
+        case 'hideKeyboard': r = await d.hideKeyboard(); break
         case 'launch': r = await d.launch(s.pkg || pkg); break
         case 'stop': r = await d.stop(s.pkg || pkg); break
-        case 'clearData': r = await d.clearData(s.pkg || pkg); break
+        case 'clearData': {
+          r = await d.clearData(s.pkg || pkg)
+          // pm clear 는 런타임 권한을 초기값으로 되돌린다 — 그 전에 읽어 둔 권한 상태는 낡았고, 이 항목은 일부러 처음 상태로
+          // 만든 것이라 이 앱의 권한은 이 항목에서 더는 되돌리지 않는다(되돌리면 시나리오가 준 권한을 다시 빼앗는다)
+          if (r.ok) forgetPermState(ctx, s.dev, s.pkg || pkg)
+          break
+        }
         case 'adb': { const x = await d.shell(s.cmd); r = x.ok ? { ok: true, message: `adb: ${s.cmd}` } : x; break }
         case 'network':
           r = await d.network(s.on)
@@ -240,9 +405,31 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
         case 'screenOn': r = await d.key('screenOn'); break
         case 'openNotifications': r = await d.notifications(true); break
         case 'closeNotifications': r = await d.notifications(false); break
-        case 'permission': r = await d.permission(s.pkg || pkg, s.perm, s.grant); break
-        case 'overlay': r = await d.overlay(s.pkg || pkg, s.allow); break
-        case 'location': r = await d.location(s.on); break
+        // 권한·다른 앱 위에 표시·위치: 항목에서 처음 바꾸기 전 상태를 읽어 두고 teardown 뒤 되돌린다 (restoreDeviceState)
+        case 'permission': {
+          const p = s.pkg || pkg
+          const key = `perm:${p}:${s.perm}`
+          await rememberState(ctx, s.dev, key, `${p} 권한 ${s.perm}`, d.permissionState && (() => d.permissionState(p, s.perm)),
+            v => d.permission(p, s.perm, v, v ? undefined : { reset: true }))
+          r = await d.permission(p, s.perm, s.grant, s.reset ? { reset: true } : undefined)
+          if (r.ok) markState(ctx, s.dev, key, s.grant)
+          break
+        }
+        case 'overlay': {
+          const p = s.pkg || pkg
+          const key = `overlay:${p}`
+          await rememberState(ctx, s.dev, key, `${p} 다른 앱 위에 표시`, d.overlayState && (() => d.overlayState(p)),
+            v => d.setOverlayMode(p, v))
+          r = await d.overlay(p, s.allow)
+          if (r.ok) markState(ctx, s.dev, key, s.allow ? 'allow' : 'deny', !s.allow)
+          break
+        }
+        case 'location': {
+          await rememberState(ctx, s.dev, 'location', '위치 서비스', d.locationState && (() => d.locationState()), v => d.location(v))
+          r = await d.location(s.on)
+          if (r.ok) markState(ctx, s.dev, 'location', s.on)
+          break
+        }
         case 'save': {
           // 화면에서 읽은 글자를 $var.<name> 으로 저장한다 — 지금 채널명·상대 닉네임처럼
           // 테스트 단체마다 다른 값을 시나리오에 적지 않고 쓰기 위해서다. match 가 있으면 그 정규식의
@@ -290,9 +477,9 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
       case 'activity': {
         const r = await poll(async () => {
           const a = await d.currentActivity()
-          return { done: a.ok && a.activity.includes(s.contains), a }
+          return { done: a.ok && !a.locked && a.activity.includes(s.contains), a }
         }, s.timeout ?? DEFAULT_TIMEOUT.poll)
-        return r.done ? { ok: true, message: `화면: ${r.a.activity}` } : { ok: false, message: `화면이 ${s.contains} 가 아닙니다 (지금: ${r.a?.activity || '알 수 없음'})` }
+        return r.done ? { ok: true, message: `화면: ${r.a.activity}` } : { ok: false, message: `화면이 ${s.contains} 가 아닙니다 (지금: ${r.a?.locked ? '잠금화면 — 뒤에 ' : ''}${r.a?.activity || '알 수 없음'})` }
       }
       case 'appRunning':
       case 'appNotRunning': {
@@ -308,11 +495,100 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
       case 'audioSilent': {
         const want = name === 'audioPlaying'
         const r = await poll(async () => {
-          const a = await d.audioPlaying(s.pkg || pkg)
+          const a = await d.audioPlaying(s.pkg || pkg, s.usage ? { usage: s.usage } : undefined)
           return { done: a.ok && a.playing === want, a }
         }, s.timeout ?? DEFAULT_TIMEOUT.poll)
-        return r.done ? { ok: true, message: want ? '소리 재생 중' : '소리 없음' }
-          : { ok: false, message: want ? '앱이 소리를 내지 않습니다 (재생 중인 오디오 없음)' : '앱이 아직 소리를 내고 있습니다' }
+        const u = s.usage ? ` (${s.usage})` : ''
+        return r.done ? { ok: true, message: want ? `소리 재생 중${u}` : `소리 없음${u}` }
+          : { ok: false, message: want ? `앱이 소리를 내지 않습니다 (재생 중인 오디오 없음${u})` : `앱이 아직 소리를 내고 있습니다${u}` }
+      }
+      case 'micActive':
+      case 'micIdle': {
+        const want = name === 'micActive'
+        const r = await poll(async () => {
+          const a = await d.micActive(s.pkg || pkg)
+          return { done: a.ok && a.active === want, a }
+        }, s.timeout ?? DEFAULT_TIMEOUT.poll)
+        if (r.done) return { ok: true, message: want ? `마이크 사용 중 — 송신 (${r.a.message})` : `마이크 사용 안 함 (${r.a.message})` }
+        if (!r.a?.ok) return { ok: false, message: `마이크 상태를 읽지 못했습니다: ${r.a?.message || '알 수 없음'}` }
+        return { ok: false, message: want ? `앱이 마이크를 쓰고 있지 않습니다 — 송신 안 됨 (${r.a.message})` : `앱이 아직 마이크를 쓰고 있습니다 — 송신이 끝나지 않음 (${r.a.message})` }
+      }
+      case 'notification':
+      case 'noNotification': {
+        // 지금 떠 있는 알림만 본다(보관 기록 제외). since: 'item' = 항목 시작 뒤 / 'step' = 이 단계 시작 뒤에 올라온 것만.
+        // noNotification 은 since 가 없으면 'step' — "기다리는 동안 새로 안 뜸" 이다.
+        const want = name === 'notification'
+        const p = s.pkg || pkg
+        const since = s.since || (want ? '' : 'step')
+        let base = null
+        if (since === 'item') {
+          base = ctx.notifBase?.[`${s.dev}|${p}`]
+          if (!base) return { ok: false, message: '항목 시작 때 알림 기준을 잡지 못했습니다 (since: item)' }
+        } else if (since === 'step') base = await notifBaseline(d, p)
+        if (base && base.nowMs === null && !base.keys) return { ok: false, message: `알림 기준 시점을 잡지 못했습니다: ${base.message}` }
+        const filter = notifFilterOf(s)
+        const r = await poll(async () => {
+          const l = await d.notificationList(p)
+          if (!l.ok) return { done: false, err: l.message }
+          const hit = filterNotifs(l.list, filter, base)
+          return { done: hit.length > 0, hit, list: l.list }
+        }, s.timeout ?? (want ? DEFAULT_TIMEOUT.notification : DEFAULT_TIMEOUT.poll), opts.notifPollMs)
+        const sinceTxt = since === 'item' ? ' (항목 시작 뒤)' : since === 'step' ? ' (이 단계 시작 뒤)' : ''
+        if (want) {
+          if (r.done) return { ok: true, message: `알림${sinceTxt}: ${notifLabel(r.hit[0])}` }
+          if (r.err) return { ok: false, message: `알림 목록을 읽지 못했습니다: ${r.err}` }
+          const now = (r.list || []).map(notifLabel)
+          return { ok: false, message: `알림이 오지 않았습니다${sinceTxt} — ${notifWhat(s)}. 지금 이 앱 알림 ${now.length}개${now.length ? ': ' + now.slice(0, 3).join(' / ') : ''}` }
+        }
+        if (r.done) return { ok: false, message: `뜨면 안 되는 알림이 떴습니다${sinceTxt}: ${notifLabel(r.hit[0])}` }
+        if (r.err) return { ok: false, message: `알림 목록을 읽지 못해 판정할 수 없습니다: ${r.err}` }
+        return { ok: true, message: `새 알림 없음${sinceTxt} — ${notifWhat(s)}` }
+      }
+      case 'log': return checkLog(s, ctx, role)
+      case 'any': {
+        // 판정 여럿 중 하나라도 맞으면 통과. 판정마다 한 번씩(timeout 0) 보고, 다 아니면 pollMs 뒤 다시 본다.
+        // 예: 수신 확인 = 재생 감지(audioPlaying) 또는 수신 로그(log rxStart)
+        const subs = (s.of || []).map(o => ({ dev: s.dev, ...o, timeout: 0 }))
+        let fails = []
+        const r = await poll(async () => {
+          fails = []
+          for (const sub of subs) {
+            let x
+            try { x = await execStep(sub, ctx) } catch (e) {
+              if (e instanceof StopRun || e instanceof ItemBlocked) throw e
+              x = { ok: false, message: e.message }
+            }
+            if (x.ok) return { done: true, hit: sub, message: x.message }
+            fails.push(`${describeStep(sub)}: ${x.message}`)
+          }
+          return { done: false }
+        }, s.timeout ?? DEFAULT_TIMEOUT.any)
+        if (r.done) return { ok: true, message: `하나 맞음 — ${describeStep(r.hit)}: ${r.message}` }
+        return { ok: false, message: `어느 것도 맞지 않았습니다 — ${fails.join(' / ')}` }
+      }
+      case 'number': {
+        // 조작 뒤 숫자가 바뀌는 데 시간이 걸리므로 timeout 동안 다시 읽는다
+        let target = s.value
+        if (s.var !== undefined) {
+          const saved = ctx.vars[s.var]
+          const base = extractNumber(saved)
+          if (base === null) return { ok: false, message: `$var.${s.var} 에 비교할 숫자가 없습니다 (save 로 먼저 저장하세요)` }
+          target = base
+        }
+        target += s.delta || 0
+        const op = s.op || 'eq'
+        const r = await poll(async () => {
+          const f = await d.find(s.sel)
+          if (!f.ok) return { done: false, why: f.message }
+          const label = String(f.node?.label || '').trim()
+          const n = extractNumber(label, s.match)
+          if (n === null) return { done: false, why: `"${label}" 에서 숫자를 찾지 못했습니다` }
+          return { done: compare(NUMBER_OP[op], n, target), n, label }
+        }, s.timeout ?? DEFAULT_TIMEOUT.poll)
+        const want = `${NUMBER_OP[op]} ${target}${s.var !== undefined ? ` ($var.${s.var}${s.delta ? ` ${s.delta > 0 ? '+' : ''}${s.delta}` : ''})` : ''}`
+        if (r.done) return { ok: true, message: `${r.n} ${want}` }
+        if (r.n === undefined) return { ok: false, message: r.why }
+        return { ok: false, message: `"${r.label}" 의 숫자 ${r.n} — 기대 ${want}` }
       }
       case 'count': {
         const dump = await d.dump()
@@ -340,6 +616,79 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
     }
   }
 
+  // 앱 로그 판정: 항목 구간 logcat(hooks.logcat) 에서 정규식(또는 앱 로그 이벤트)에 맞는 줄을 센다.
+  //   absent 아님: timeout 안에 count 건 이상 나오면 통과 / absent: timeout 동안 count 건 이상 나오면 실패
+  async function checkLog(s, ctx, role) {
+    const rule = logRuleOf(s, role.log)
+    if (!rule.ok) return rule
+    if (!hooks.logcat) return { ok: false, message: 'logcat 을 받을 수 없어 로그 판정을 할 수 없습니다' }
+    const since = s.since || 'action'
+    let now
+    if (since === 'step') { try { now = hooks.logcat.mark(s.dev) } catch (e) { return { ok: false, message: `logcat 위치를 읽지 못했습니다: ${e.message}` } } }
+    const start = logStartMark(since, { itemMarks: ctx.logMarks, actionMarks: ctx.actionMarks }, s.dev, now)
+    if (start === null) return { ok: false, message: `로그 구간 시작을 잡지 못했습니다 (역할 ${s.dev}, since: ${since})` }
+    const need = s.count ?? 1
+    const timeout = s.timeout ?? (s.absent ? DEFAULT_TIMEOUT.logAbsent : DEFAULT_TIMEOUT.log)
+    let total = 0
+    const r = await poll(async () => {
+      let lines = []
+      try { lines = hooks.logcat.slice(s.dev, start) || [] } catch { }
+      total = lines.length
+      const hit = matchLogLines(lines, rule.re, rule.ignore)
+      return { done: hit.length >= need, hit }
+    }, timeout)
+    const hit = r.hit || []
+    const sinceTxt = LOG_SINCE_TXT[since]
+    const cnt = need > 1 ? ` ${need}건 이상` : ''
+    if (s.absent) {
+      if (r.done) return { ok: false, message: `나오면 안 되는 로그가 나왔습니다(${rule.what}, ${sinceTxt}) ${hit.length}건: ${logLine(hit[0])}` }
+      // 구간이 통째로 비었으면 "없음" 이 아니라 판정 불가다 — logcat 수집이 끊긴 것(USB 재연결 등)과 깨끗한 결과가 같아 보이지 않게
+      if (total === 0) return { ok: false, message: `구간 logcat 이 비어 판정할 수 없습니다(${rule.what} 없어야 함, ${sinceTxt}) — logcat 수집이 끊겼을 수 있음` }
+      return { ok: true, message: `로그 없음(${rule.what}${cnt}, ${sinceTxt}) — ${hit.length}건, 구간 ${total}줄${rule.appLog ? APP_LOG_HINT_ABSENT : ''}` }
+    }
+    if (r.done) return { ok: true, message: `로그 ${hit.length}건(${rule.what}, ${sinceTxt}): ${logLine(hit[0])}` }
+    const empty = total === 0 ? ' — 구간 logcat 이 비었습니다(logcat 수집이 끊겼을 수 있음)' : ''
+    return { ok: false, message: `로그가 나오지 않았습니다(${rule.what}${cnt}, ${sinceTxt}) — ${hit.length}건, 구간 ${total}줄${empty}${rule.appLog && total ? APP_LOG_HINT : ''}` }
+  }
+
+  // 기기 상태 되돌리기 — 항목에서 처음 바꾸기 직전 상태를 읽어 둔다. 드라이버에 읽기 함수가 없으면(가짜 기기 등) 기록하지 않는다.
+  //   ctx.devState[dev][key] = { label, prior, last, restore(v), unknown?, message? }
+  //   teardown 안에서 처음 바꾸는 값은 기록하지 않는다 — teardown 이 정한 값이 마지막이다.
+  async function rememberState(ctx, dev, key, label, read, restore) {
+    if (inTeardown) return
+    const box = (ctx.devState[dev] ||= {})
+    if (box[key] || typeof read !== 'function') return
+    if (key.startsWith('perm:') && ctx.permCleared?.[`${dev}|${key.split(':')[1]}`]) return
+    let v
+    try { v = await read() } catch (e) { v = { ok: false, message: e.message } }
+    box[key] = v?.ok ? { label, prior: v.value, restore } : { label, unknown: true, message: v?.message || '' }
+  }
+  //   undo: 이 값이 "되돌리기" 의 근사값일 뿐인 경우(다른 앱 위에 표시 거부 — 원래는 default 일 수 있다)
+  function markState(ctx, dev, key, value, undo = false) {
+    const e = ctx.devState[dev]?.[key]
+    if (e) { e.last = value; e.byTeardown = inTeardown && !undo }
+  }
+  function forgetPermState(ctx, dev, pkg) {
+    ;(ctx.permCleared ||= {})[`${dev}|${pkg}`] = true
+    const box = ctx.devState[dev]
+    if (!box) return
+    for (const k of Object.keys(box)) if (k.startsWith(`perm:${pkg}:`)) delete box[k]
+  }
+  // teardown 뒤: 마지막 값이 처음 값과 다르면(= teardown 이 되돌리지 않았으면) 되돌린다. 결과는 notes 에만.
+  // teardown 이 마지막으로 정한 값은 시나리오가 의도한 정리라 그대로 둔다(오버레이 거부처럼 되돌리기 근사값은 원래 값으로).
+  async function restoreDeviceState(ctx, res) {
+    for (const [dev, box] of Object.entries(ctx.devState)) {
+      for (const e of Object.values(box)) {
+        if (e.last === undefined || e.byTeardown) continue
+        if (e.unknown) { res.notes.push(`역할 ${dev} ${e.label}: 바꾸기 전 상태를 읽지 못해 되돌리지 않았습니다${e.message ? ` (${e.message})` : ''}`); continue }
+        if (e.last === e.prior) continue
+        let r
+        try { r = await e.restore(e.prior) } catch (err) { r = { ok: false, message: err.message } }
+        res.notes.push(r?.ok ? `역할 ${dev} ${e.label} 을(를) 원래대로(${e.prior}) 되돌렸습니다 (시나리오가 되돌리지 않았음)` : `역할 ${dev} ${e.label} 되돌리기 실패: ${r?.message || ''}`)
+      }
+    }
+  }
+
   // 사람에게 묻는 단계
   async function ask(s, ctx) {
     if (!hooks.ask) return { ok: false, message: '사람 응답을 받을 수 없습니다' }
@@ -352,13 +701,15 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
     }) || {}
     if (a.action === 'stop') { stopped = true; throw new StopRun('사용자가 중단했습니다') }
     if (kind === 'prompt') {
-      if (a.action === 'block') throw new ItemBlocked(a.note ? `진행 불가: ${a.note}` : '진행할 수 없다고 응답했습니다')
+      if (a.action === 'block') throw new ItemBlocked(a.note ? `진행 불가: ${a.note}` : '진행할 수 없다고 응답했습니다', 'app')
       return { ok: true, message: '확인 후 계속' }
     }
     ctx.answerNote = a.note || ''
     if (a.result === 'Pass') return { ok: true, message: a.note ? `사람 판정 Pass — ${a.note}` : '사람 판정 Pass' }
-    if (a.result === 'Blocked') throw new ItemBlocked(a.note || '사람 판정 Blocked')
-    if (a.result === 'Skipped') { ctx.skipped = a.note || '사람이 건너뜀'; throw new ItemBlocked('__skip__') }
+    if (a.result === 'Blocked') throw new ItemBlocked(a.note || '사람 판정 Blocked', 'app')
+    if (a.result === 'Skipped') { ctx.skipped = a.note || '사람이 건너뜀'; ctx.skipKind = 'human'; throw new ItemBlocked('__skip__') }
+    // 확인 필요(보류): 판정하지 않고 To do 로 남긴다 — 다음 실행의 기본 범위에 다시 든다
+    if (a.result === 'Hold') { ctx.hold = a.note || ''; throw new ItemBlocked('__hold__') }
     return { ok: false, message: a.note ? `사람 판정 Fail — ${a.note}` : '사람 판정 Fail' }
   }
 
@@ -386,9 +737,91 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
     return { ok: true }
   }
 
+  // 통과 뒤 안정 확인 시간(ms): 시나리오 settle → 역할 A 앱 기본값(qa-apps settleMs) → 0(끔)
+  function stableMsOf(sc) {
+    if (typeof sc.settle === 'number') return sc.settle
+    const v = roles.A?.stable?.settleMs
+    return typeof v === 'number' && v > 0 ? v : 0
+  }
+
+  // 통과 뒤 안정 확인 — 본 절차가 통과한 뒤 ms 동안 stablePollMs 간격으로
+  //   ① 이 항목 구간 logcat 의 크래시·ANR ② 쓰인 역할 기기의 앞 화면이 대상 앱을 벗어남 ③ 앱의 오류 팝업(errorPopups)
+  // 을 본다. 하나라도 보이면 { ok:false, message:'통과 뒤 N초 안에 …', crash? }. 중단 요청은 기다림 도중에도 먹는다(StopRun).
+  // 앞 화면: 확인을 시작할 때 이미 대상 앱이 아니면(시나리오가 일부러 홈·다른 앱으로 나간 경우) 그 역할은 보지 않는다.
+  async function stableCheck(sc, ctx, usedRoles, marks, ms) {
+    const t0 = Date.now()
+    const after = () => `통과 뒤 ${Math.max(1, Math.ceil((Date.now() - t0) / 1000))}초 안에`
+    const watchFg = []
+    const notes = []
+    const crashOf = dev => {
+      const r = roles[dev]
+      if (!r?.pkg || !hooks.logcat) return ''
+      let lines = []
+      try { lines = hooks.logcat.slice(dev, marks[dev]) || [] } catch { }
+      return detectCrash(lines, r.pkg)
+    }
+    // 본 절차 중에 이미 난 크래시는 끝의 크래시 확인이 알린다 — 여기서 "통과 뒤" 로 잘못 말하지 않게 뺀다
+    const crashedBefore = new Set(usedRoles.filter(dev => crashOf(dev)))
+    if (!sc.allowBackground) {
+      for (const dev of usedRoles) {
+        const r = roles[dev]
+        if (!r?.pkg || typeof r.driver?.currentActivity !== 'function') continue
+        const a = await r.driver.currentActivity()
+        if (a?.ok && a.pkg === r.pkg) watchFg.push(dev)
+        else if (a?.ok) notes.push(`역할 ${dev}: 확인 시작 때 앞 화면이 ${a.pkg} — 앱 이탈은 보지 않음`)
+        else notes.push(`역할 ${dev}: 앞 화면을 읽지 못해 앱 이탈은 보지 않음`)
+      }
+    }
+    for (;;) {
+      checkStop()
+      for (const dev of usedRoles) {
+        if (crashedBefore.has(dev)) continue
+        const crash = crashOf(dev)
+        if (crash) return { ok: false, crash: true, message: `${after()} ${crash} (역할 ${dev})` }
+      }
+      for (const dev of watchFg) {
+        const r = roles[dev]
+        const a = await r.driver.currentActivity()
+        if (a?.ok && a.pkg !== r.pkg) return { ok: false, message: `${after()} 앱이 앞 화면에서 벗어났습니다(역할 ${dev}, 지금: ${a.activity || a.pkg})` }
+      }
+      for (const dev of usedRoles) {
+        const r = roles[dev]
+        const popups = r?.stable?.errorPopups || []
+        if (!popups.length || typeof r.driver?.dump !== 'function') continue
+        const d = await r.driver.dump()
+        if (!d?.ok) continue
+        for (const sel of popups) {
+          const n = qx.find(d.nodes || [], sel)
+          if (n) return { ok: false, message: `${after()} 오류 팝업이 떴습니다(역할 ${dev}): "${String(n.label || qx.describeSelector(sel)).slice(0, 80)}"` }
+        }
+      }
+      const left = t0 + ms - Date.now()
+      if (left <= 0) break
+      await wait(Math.min(opts.stablePollMs, left))
+    }
+    checkStop()
+    const what = ['크래시', watchFg.length ? '앱 이탈' : '', usedRoles.some(d => roles[d]?.stable?.errorPopups?.length) ? '오류 팝업' : ''].filter(Boolean).join('·')
+    return { ok: true, message: `${Math.round(ms / 1000)}초 동안 ${what} 없음${notes.length ? ` (${notes.join(' / ')})` : ''}` }
+  }
+
+  // 자동으로 확인하지 못한 기대 — 물을 수 있으면 사람에게, 아니면 확인 필요(hold)로 남긴다
+  async function askUnverified(list, ctx) {
+    const what = list.join(', ')
+    if (!hooks.ask || !opts.askUnverified || stopped) {
+      ctx.hold = `자동 미확인 — ${what}`
+      ctx.log.push({ part: 'unverified', label: '자동 미확인 기대', ok: true, message: `사람에게 묻지 못해 확인 필요로 남김: ${what}` })
+      throw new ItemBlocked('__hold__')
+    }
+    // 체크리스트 기대 결과는 질문 창이 detail.expected 로 함께 보여 준다
+    const r = await ask({ do: 'ask', message: `자동 판정은 통과했습니다. 자동으로 확인하지 못한 기대를 확인해 주세요:\n${list.map(x => `- ${x}`).join('\n')}` }, ctx)
+    ctx.log.push({ part: 'unverified', label: `자동 미확인 기대: ${what}`, ok: r.ok, message: r.message })
+    return r
+  }
+
   // 실패 순간의 증거: 쓰인 역할 기기마다 스크린샷과 화면 구조
   async function captureEvidence(item, roleList, res) {
     if (!hooks.evidence) return
+    const secrets = secretValues(roles, randomValues)
     for (const dev of roleList) {
       const r = roles[dev]
       if (!r) continue
@@ -396,7 +829,8 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
         const shot = await r.driver.screenshot()
         if (shot.ok) { const p = await hooks.evidence(item.id, dev, `${dev}-screen.png`, shot.buf); if (p) res.evidence.push(p) }
         const dump = await r.driver.dump()
-        if (dump.ok) { const p = await hooks.evidence(item.id, dev, `${dev}-screen.xml`, dump.xml); if (p) res.evidence.push(p) }
+        // 계정 값·비밀번호 칸(•●*)은 가리고 저장한다 — 증거는 Jira 에 첨부될 수 있다
+        if (dump.ok) { const p = await hooks.evidence(item.id, dev, `${dev}-screen.xml`, qx.maskSecretsInXml(dump.xml, secrets)); if (p) res.evidence.push(p) }
       } catch (e) { res.notes.push(`증거 저장 실패(${dev}): ${e.message}`) }
     }
   }
@@ -407,20 +841,23 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
       id: item.id, title: item.title || '', phase, status: 'To do', reason: '', mode: '',
       startedAt: new Date(started).toISOString(), durationMs: 0, steps: [], evidence: [], notes: [],
     }
-    const done = (status, reason = '') => {
+    // extra: { blockKind } (Blocked) / { skipKind } (Skipped) / { hold: true } (To do 확인 필요)
+    const done = (status, reason = '', extra = {}) => {
       res.status = status
       res.reason = reason
+      Object.assign(res, extra)
       res.durationMs = Date.now() - started
-      progress({ type: 'item-end', itemId: item.id, phase, status, reason, evidence: [...res.evidence] })   // evidence: 실행 중 결과 화면용
+      progress({ type: 'item-end', itemId: item.id, phase, status, reason, ...extra, evidence: [...res.evidence] })   // evidence: 실행 중 결과 화면용
       return res
     }
     progress({ type: 'item-start', itemId: item.id, phase, title: item.title })
 
-    if (isIosOnly(item)) return done('Skipped', 'iOS 전용 항목')
+    const NA = { skipKind: 'na' }
+    if (isIosOnly(item)) return done('Skipped', 'iOS 전용 항목', NA)
     // 기준표 적용 체크: 이 앱(역할 A 의 타입)에서 테스트하는 항목이 아니면 건너뛴다
-    if (appliesTo(item, opts.appColumn) === false) return done('Skipped', `${opts.appColumn} 적용 대상이 아닌 항목`)
+    if (appliesTo(item, opts.appColumn) === false) return done('Skipped', `${opts.appColumn} 적용 대상이 아닌 항목`, NA)
     const kind = execKind(item)
-    if (kind === 'na') return done('Skipped', '실행 방식: 해당 없음')
+    if (kind === 'na') return done('Skipped', '실행 방식: 해당 없음', NA)
     const dut = roles.A
     const sc0 = scenarios.get(item.id)
     let sc = sc0
@@ -430,9 +867,24 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
       sc = { id: item.id, mode: 'manual', roles: ['A'], pre: [], steps: [], teardown: [] }
     }
     res.mode = sc0 ? (sc.mode || 'auto') : 'manual'
-    if (sc.variants && dut?.variantId && !sc.variants.includes(dut.variantId)) return done('Skipped', `이 앱 타입(${dut.variantId}) 대상 항목이 아닙니다`)
+    if (sc.variants && dut?.variantId && !sc.variants.includes(dut.variantId)) return done('Skipped', `이 앱 타입(${dut.variantId}) 대상 항목이 아닙니다`, NA)
     const missing = (sc.roles || ['A']).filter(r => !roles[r])
-    if (missing.length) return done('Blocked', `기기 부족: 역할 ${missing.join('·')} 에 기기가 배정되지 않았습니다`)
+    if (missing.length) return done('Blocked', `기기 부족: 역할 ${missing.join('·')} 에 기기가 배정되지 않았습니다`, { blockKind: 'env' })
+
+    // 항목 시작 전: 쓰는 역할 기기의 화면이 꺼졌으면(잠듦) 다시 깨운다 — 긴 실행 중 꺼짐 시간으로 잠들 수 있다
+    for (const dev of sc.roles || ['A']) {
+      const dr = roles[dev]?.driver
+      if (typeof dr?.isAwake !== 'function') continue
+      try {
+        const w = await dr.isAwake()
+        if (w?.ok && !w.awake) {
+          await dr.key('screenOn')
+          await dr.shell('wm dismiss-keyguard')
+          res.notes.push(`역할 ${dev} 화면이 꺼져 있어(${w.state}) 다시 깨웠습니다`)
+          if (opts.settleMs) await sleep(opts.settleMs)
+        }
+      } catch (e) { res.notes.push(`역할 ${dev} 화면 상태 확인 실패: ${e.message}`) }
+    }
 
     // 시나리오 없는 항목: 사람이 바로 판정할 수 있게 역할 A 기기에서 대상 앱을 앞으로 띄운다.
     // 데이터는 지우지 않는다(이미 켜져 있으면 그 화면 그대로 앞으로 온다). 실패해도 판정은 그대로 진행한다.
@@ -448,24 +900,31 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
     progress({ type: 'item-roles', itemId: item.id, roles: usedRoles })
     const ctx = {
       // vars 는 실행 전체가 함께 쓴다 — 상대 닉네임처럼 한 번 읽은 값을 다음 항목에서 다시 읽지 않게 (ifNoVar)
-      item, log: res.steps, vars: runVars, netOff: {}, answerNote: '', skipped: '',
+      item, log: res.steps, vars: runVars, netOff: {}, devState: {}, answerNote: '', skipped: '', skipKind: '', hold: null, notifBase: {},
       accounts: Object.fromEntries(Object.entries(roles).map(([k, v]) => [k, v.account])),
       pkgs: Object.fromEntries(Object.entries(roles).map(([k, v]) => [k, v.pkg])),
     }
     const marks = {}
     for (const dev of usedRoles) { try { marks[dev] = hooks.logcat?.mark(dev) } catch { } }
+    ctx.logMarks = marks        // 로그 판정 since:'item'
+    ctx.actionMarks = {}        // 로그 판정 since:'action' — 동작 단계마다 새로 적는다
 
     let status = 'Pass'
     let reason = ''
+    let blockKind = ''
     let evidenceTaken = false
+    let crashReported = false   // 안정 확인에서 이미 크래시로 Fail 냈으면 끝의 크래시 확인이 사유를 겹쳐 쓰지 않게
     try {
       const pre = expandSteps(sc.pre || [], procedures)
+      await captureItemNotifBase(ctx, [...pre, ...expandSteps(sc.steps || [], procedures)])
       const preR = await runSeq(pre, ctx, 'pre')
       if (!preR.ok) {
         status = 'Blocked'
         reason = `사전 조건 실패: ${preR.message}`
+        blockKind = isEnvFailure(preR.message) ? 'env' : 'pre'
       } else {
         let steps = expandSteps(sc.steps || [], procedures)
+        const unverified = Array.isArray(sc.unverified) ? sc.unverified.filter(x => typeof x === 'string' && x.trim()) : []
         const has = name => JSON.stringify(steps).includes(`"do":"${name}"`)
         const task = String(item.humanTask || '').trim()
         // 기준표 실행 방식이 "개입" 인데 시나리오에 사람에게 맡기는 단계가 없으면, 시작 전에 "사람이 할 일" 을 띄운다
@@ -477,17 +936,50 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
           const lines = []
           if (res.mode === 'manual' && task) lines.push(`사람이 할 일: ${task}`)
           lines.push(item.expected ? `기대 결과: ${item.expected}` : (item.title || item.id))
+          if (unverified.length) lines.push(`자동으로 확인하지 못한 기대:\n${unverified.map(x => `- ${x}`).join('\n')}`)
           steps = [...steps, { do: 'ask', message: lines.join('\n') }]
         }
+        // 본 절차에 사람 판정(ask)이 있으면 그 답이 판정이다 — 자동 미확인 기대를 따로 다시 묻지 않는다
+        const judgedByHuman = has('ask') || steps.some(x => x && x.do === 'ask')
         const r = await runSeq(steps, ctx, 'steps')
-        if (!r.ok) { status = 'Fail'; reason = r.message }
+        // adb 가 끝내 기기를 못 찾은 실패·테스트 계정이 없는 실패는 앱 문제가 아니다 — Blocked(환경)
+        if (!r.ok) {
+          if (isDisconnectMessage(r.message)) { status = 'Blocked'; blockKind = 'env'; reason = `환경 문제(기기 연결 끊김): ${r.message}` }
+          else if (isEnvFailure(r.message)) { status = 'Blocked'; blockKind = 'env'; reason = `환경 문제(계정·기기 배정): ${r.message}` }
+          else { status = 'Fail'; reason = r.message }
+        }
+        // 통과 뒤 안정 확인 (시나리오가 있는 자동 항목만 — 사람 판정 항목은 이미 사람이 봤다)
+        const stableMs = sc0 && res.mode !== 'manual' ? stableMsOf(sc) : 0
+        if (status === 'Pass' && stableMs > 0) {
+          const label = `통과 뒤 안정 확인 ${Math.round(stableMs / 1000)}초`
+          progress({ type: 'step', itemId: item.id, part: 'settle', label, dev: '' })
+          const st = await stableCheck(sc, ctx, usedRoles, marks, stableMs)
+          ctx.log.push({ part: 'settle', label, ok: st.ok, message: st.message })
+          if (!st.ok) { status = 'Fail'; reason = st.message; if (st.crash) crashReported = true }
+        }
+        // 자동으로 확인하지 못한 기대 — 통과했을 때만 묻는다(실패면 물을 필요가 없다)
+        // 묻기 전에 이 항목 구간 logcat 의 크래시·ANR 부터 본다 — 이미 죽은 항목을 사람에게 묻거나 확인 필요(To do)로 덮지 않게
+        if (status === 'Pass' && sc0 && unverified.length && !judgedByHuman) {
+          for (const dev of usedRoles) {
+            let lines = []
+            try { lines = hooks.logcat?.slice(dev, marks[dev]) || [] } catch { }
+            const crash = dev === 'A' || roles[dev]?.pkg ? detectCrash(lines, roles[dev]?.pkg || '') : ''
+            if (crash) { status = 'Fail'; reason = crash; crashReported = true; break }
+          }
+        }
+        if (status === 'Pass' && sc0 && unverified.length && !judgedByHuman) {
+          const u = await askUnverified(unverified, ctx)
+          if (!u.ok) { status = 'Fail'; reason = u.message }
+        }
       }
       if (status !== 'Pass') { await captureEvidence(item, usedRoles, res); evidenceTaken = true }
     } catch (e) {
       if (e instanceof StopRun) { status = 'To do'; reason = '중단됨' }
       else if (e instanceof ItemBlocked) {
-        if (e.message === '__skip__') { status = 'Skipped'; reason = ctx.skipped } else { status = 'Blocked'; reason = e.message }
-      } else { status = 'Blocked'; reason = `실행 오류: ${e.message}` }
+        if (e.message === '__skip__') { status = 'Skipped'; reason = ctx.skipped }
+        else if (e.message === '__hold__') { status = 'To do'; reason = ctx.hold ? `확인 필요: ${ctx.hold}` : '확인 필요' }
+        else { status = 'Blocked'; reason = e.message; blockKind = e.kind || 'app' }
+      } else { status = 'Blocked'; reason = `실행 오류: ${e.message}`; blockKind = 'tool' }
     } finally {
       // teardown 은 무슨 일이 있어도 끝까지 돈다 (멈춤 요청은 그 뒤에 반영된다)
       inTeardown = true
@@ -501,6 +993,7 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
           const n = await roles[dev]?.driver.network(true)
           res.notes.push(n?.ok ? `역할 ${dev} 네트워크를 다시 켰습니다 (시나리오가 켜지 않았음)` : `역할 ${dev} 네트워크 복구 실패: ${n?.message}`)
         }
+        await restoreDeviceState(ctx, res)
       } catch (e) { res.notes.push(`정리 단계 오류: ${e.message}`) }
       inTeardown = false
     }
@@ -510,7 +1003,8 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
       let lines = []
       try { lines = hooks.logcat?.slice(dev, marks[dev]) || [] } catch { }
       const crash = dev === 'A' || roles[dev]?.pkg ? detectCrash(lines, roles[dev]?.pkg || '') : ''
-      if (crash && status !== 'To do') {
+      // 확인 필요(hold)로 남은 To do 도 크래시가 있으면 Fail 로 덮는다 — 중단(To do, hold 없음)만 그대로 둔다
+      if (crash && (status !== 'To do' || ctx.hold !== null) && !crashReported) {
         reason = status === 'Pass' ? crash : `${crash} / ${reason}`
         status = 'Fail'
         if (!evidenceTaken) { await captureEvidence(item, usedRoles, res); evidenceTaken = true }
@@ -523,7 +1017,11 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
       }
     }
     if (ctx.answerNote && !reason) res.notes.push(ctx.answerNote)
-    return done(status, reason)
+    const extra = {}
+    if (status === 'Blocked') extra.blockKind = blockKind || 'tool'
+    if (status === 'Skipped') extra.skipKind = ctx.skipKind || 'na'
+    if (status === 'To do' && ctx.hold !== null) extra.hold = true
+    return done(status, reason, extra)
   }
 
   async function wake() {
@@ -538,9 +1036,10 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
   // items: 실행할 체크리스트 항목(순서대로). update: 업데이트 테스트로 돌릴지.
   async function run({ items, update = false }) {
     const results = []
-    const markRest = (list, phase, status, reason) => {
-      for (const it of list) if (!results.some(r => r.id === it.id && r.phase === phase)) results.push({ id: it.id, title: it.title || '', phase, status, reason, mode: '', durationMs: 0, steps: [], evidence: [], notes: [] })
+    const markRest = (list, phase, status, reason, extra = {}) => {
+      for (const it of list) if (!results.some(r => r.id === it.id && r.phase === phase)) results.push({ id: it.id, title: it.title || '', phase, status, reason, mode: '', durationMs: 0, steps: [], evidence: [], notes: [], ...extra })
     }
+    const ENV = { blockKind: 'env' }
     await wake()
     const phaseOf = it => scenarios.get(it.id)?.update
     const runList = async (list, phase) => {
@@ -562,8 +1061,8 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
     progress({ type: 'phase', phase: 'install-base', total: beforeItems.length + afterItems.length })
     const base = hooks.installApk ? await hooks.installApk('base') : { ok: false, message: 'APK 설치를 할 수 없습니다' }
     if (!base.ok) {
-      markRest(beforeItems, 'before', 'Blocked', `기존 버전 설치 실패: ${base.message}`)
-      markRest(afterItems, 'after', 'Blocked', `기존 버전 설치 실패: ${base.message}`)
+      markRest(beforeItems, 'before', 'Blocked', `기존 버전 설치 실패: ${base.message}`, ENV)
+      markRest(afterItems, 'after', 'Blocked', `기존 버전 설치 실패: ${base.message}`, ENV)
       return { items: results, stopped, message: base.message }
     }
     progress({ type: 'phase', phase: 'before', message: base.message })
@@ -573,7 +1072,7 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
     progress({ type: 'phase', phase: 'install-update' })
     const upd = await hooks.installApk('update')
     if (!upd.ok) {
-      markRest(afterItems, 'after', 'Blocked', `업데이트 설치 실패: ${upd.message}`)
+      markRest(afterItems, 'after', 'Blocked', `업데이트 설치 실패: ${upd.message}`, ENV)
       return { items: results, stopped, message: upd.message }
     }
     await wake()
@@ -592,8 +1091,9 @@ function createRunner({ roles, scenarios, procedures = {}, hooks = {}, options =
 // 결과는 항목 하나로 합친다: 상태는 레인 중 가장 나쁜 것, 사유·증거는 어느 기기(역할)인지 붙여서.
 const LANE_SEVERITY = { Fail: 5, Blocked: 4, 'To do': 3, Pass: 2, Skipped: 1 }
 
+// exclusive: true — 공용 데이터(단체 설정·공지 등)를 바꾸는 항목. 기기마다 동시에 돌면 서로 덮어쓰므로 레인에 넣지 않고 한 번만 돈다
 function isSingleDevice(sc) {
-  if (!sc || sc.mode === 'manual' || sc.update) return false
+  if (!sc || sc.mode === 'manual' || sc.update || sc.exclusive) return false
   const r = sc.roles || ['A']
   return r.length === 1 && r[0] === 'A'
 }
@@ -607,7 +1107,7 @@ function mergeLaneResults(id, perLane) {
   const reason = bad.length
     ? bad.map(([lane, r]) => `[역할 ${lane} 기기] ${r.status}${r.reason ? ` — ${r.reason}` : ''}`).join(' / ')
     : w.reason
-  return {
+  const out = {
     ...w,
     id,
     status: w.status,
@@ -616,8 +1116,14 @@ function mergeLaneResults(id, perLane) {
     steps: entries.flatMap(([lane, r]) => (r.steps || []).map(s => ({ ...s, label: `[역할 ${lane} 기기] ${s.label}` }))),
     evidence: entries.flatMap(([, r]) => r.evidence || []),
     notes: entries.flatMap(([lane, r]) => (r.notes || []).map(n => `[역할 ${lane} 기기] ${n}`)),
-    lanes: Object.fromEntries(entries.map(([lane, r]) => [lane, { status: r.status, reason: r.reason || '', durationMs: r.durationMs || 0 }])),
+    lanes: Object.fromEntries(entries.map(([lane, r]) => [lane, {
+      status: r.status, reason: r.reason || '', durationMs: r.durationMs || 0,
+      ...(r.blockKind ? { blockKind: r.blockKind } : {}), ...(r.skipKind ? { skipKind: r.skipKind } : {}), ...(r.hold ? { hold: true } : {}),
+    }])),
   }
+  // 결과 종류는 고른(가장 나쁜) 레인의 것만 — 다른 레인 것이 섞이지 않게
+  for (const k of ['blockKind', 'skipKind', 'hold']) { if (w[k] !== undefined) out[k] = w[k]; else delete out[k] }
+  return out
 }
 
 function createLaneRunner({ roles, scenarios, procedures = {}, hooks = {}, options = {} }) {
@@ -703,7 +1209,7 @@ function createLaneRunner({ roles, scenarios, procedures = {}, hooks = {}, optio
   }
 }
 
-module.exports = { createRunner, createLaneRunner, isSingleDevice, mergeLaneResults, detectCrash, describeStep }
+module.exports = { createRunner, createLaneRunner, isSingleDevice, mergeLaneResults, detectCrash, describeStep, extractNumber, secretValues, isEnvFailure, logRuleOf, matchLogLines, logStartMark }
 
 // ── 자가진단 (가짜 기기) ────────────────────────────────────────
 if (require.main === module) {
@@ -733,13 +1239,15 @@ if (require.main === module) {
       async longPress(sel, ms) { st.playing = true; return d.tap(sel) },
       async type(v) { st.typed.push(v); return { ok: true, message: `텍스트 입력 (${String(v).length}자)` } },
       async key(k) { st.keys.push(k); return { ok: true } },
+      async clearField(n) { st.cleared = (st.cleared || []).concat(n); return { ok: true, message: `입력칸 비우기 (DEL ${n}회)` } },
+      async hideKeyboard() { st.keys.push('hideKeyboard'); return { ok: true, message: '키보드 닫음 (ESC)' } },
       async shell(c) { st.shell.push(c); return { ok: true, out: '' } },
       async network(on) { st.net = on; return { ok: true } },
       async launch() { st.running = true; st.launches++; return { ok: true } },
       async stop() { st.running = false; return { ok: true } },
       async clearData() { return { ok: true } },
       async appRunning() { return { ok: true, running: st.running } },
-      async audioPlaying() { return { ok: true, playing: st.playing } },
+      async audioPlaying(pkg, o) { st.audioOpts = o; return { ok: true, playing: st.playing } },
       async currentActivity() { return { ok: true, pkg: 'net.app', activity: 'net.app.MainActivity' } },
       async screenshot() { st.screenshots++; return { ok: true, buf: Buffer.from('PNG') } },
       async screenSize() { return { ok: true, width: 1000, height: 2000 } },
@@ -748,7 +1256,7 @@ if (require.main === module) {
       async swipe() { return { ok: true } },
       async scrollFind(sel) { return d.waitFor(sel) },
       async notifications() { return { ok: true } },
-      async permission() { return { ok: true } },
+      async permission(pkg, perm, grant, o) { st.perm = { perm, grant, o }; return { ok: true } },
       async overlay() { return { ok: true } },
       async location() { return { ok: true } },
     }
@@ -768,7 +1276,7 @@ if (require.main === module) {
     let answers = []
     const mk = (roleDevs, extra = {}) => {
       const roles = {}
-      for (const [k, dev] of Object.entries(roleDevs)) roles[k] = { driver: dev, pkg: 'net.app', account: { id: `qa_${k}`, password: 'pw' }, variantId: 'free' }
+      for (const [k, dev] of Object.entries(roleDevs)) roles[k] = { driver: dev, pkg: 'net.app', account: { id: `qa_${k}`, password: 'pw' }, variantId: 'free', ...(extra.roleExtra || {}) }
       return createRunner({
         roles,
         scenarios: extra.scenarios,
@@ -1144,11 +1652,564 @@ if (require.main === module) {
       assert.strictEqual(ls.items.find(i => i.id === 'L_DUO').status, 'To do')
     }
 
+    // 숫자 뽑기
+    assert.strictEqual(extractNumber('공용 사용자 4 / 50명'), 4)
+    assert.strictEqual(extractNumber('공용 사용자 4 / 50명', '/\\s*(\\d+)'), 50)
+    assert.strictEqual(extractNumber('참여자 (7)'), 7)
+    assert.strictEqual(extractNumber('가입 신청 1,234건'), 1234)
+    assert.strictEqual(extractNumber('-3도'), -3)
+    assert.strictEqual(extractNumber('숫자 없음'), null)
+    assert.strictEqual(extractNumber('참여자 (7)', '없는 (\\d+)'), null)
+    assert.strictEqual(extractNumber(undefined), null)
+
+    // number 판정 · type clear · hideKeyboard · permission reset · audio usage
+    {
+      const NS = fakeDevice('A', { screens: { users: ['공용 사용자 4 / 50명', '추가'], users5: ['공용 사용자 5 / 50명', '추가'], field: ['qa_old', '로그인'] }, start: 'users', transitions: { 추가: 'users5' } })
+      const numSc = new Map(Object.entries({
+        NUM: { id: 'NUM', roles: ['A'], pre: [], steps: [
+          { dev: 'A', do: 'save', name: 'before', sel: { textContains: '공용 사용자' } },
+          { dev: 'A', do: 'tap', sel: { text: '추가' } },
+          { dev: 'A', expect: 'number', sel: { textContains: '공용 사용자' }, op: 'eq', var: 'before', delta: 1 },
+          { dev: 'A', expect: 'number', sel: { textContains: '공용 사용자' }, match: '/\\s*(\\d+)', op: 'le', value: 50 },
+        ], teardown: [] },
+        NUM_FAIL: { id: 'NUM_FAIL', roles: ['A'], pre: [], steps: [{ dev: 'A', expect: 'number', sel: { textContains: '공용 사용자' }, op: 'gt', value: 10, timeout: 20 }], teardown: [] },
+        NUM_NOVAR: { id: 'NUM_NOVAR', roles: ['A'], pre: [], steps: [{ dev: 'A', expect: 'number', sel: { textContains: '공용 사용자' }, op: 'eq', var: 'nothing' }], teardown: [] },
+        MISC: { id: 'MISC', roles: ['A'], pre: [], steps: [
+          { dev: 'A', do: 'type', sel: { text: '추가' }, value: '1', clear: true },
+          { dev: 'A', do: 'type', value: '2', clear: true },
+          { dev: 'A', do: 'hideKeyboard' },
+          { dev: 'A', do: 'permission', perm: 'CAMERA', grant: false, reset: true },
+          { dev: 'A', expect: 'audioSilent', usage: 'VOICE_COMMUNICATION', timeout: 10 },
+        ], teardown: [] },
+      }))
+      const rn = await mk({ A: NS }, { scenarios: numSc }).run({ items: [{ id: 'NUM' }, { id: 'NUM_FAIL' }, { id: 'NUM_NOVAR' }, { id: 'MISC' }] })
+      const bn = id => rn.items.find(i => i.id === id)
+      assert.strictEqual(bn('NUM').status, 'Pass', JSON.stringify(bn('NUM')))
+      assert.strictEqual(bn('NUM_FAIL').status, 'Fail')
+      assert.ok(/숫자 5 — 기대 > 10/.test(bn('NUM_FAIL').reason), bn('NUM_FAIL').reason)
+      assert.strictEqual(bn('NUM_NOVAR').status, 'Fail')
+      assert.ok(/\$var\.nothing/.test(bn('NUM_NOVAR').reason))
+      assert.strictEqual(bn('MISC').status, 'Pass', JSON.stringify(bn('MISC')))
+      assert.deepStrictEqual(NS.st.cleared, [6, 30], 'clear: 칸 글자 수(2)+4, 칸을 모르면 30')
+      assert.ok(NS.st.keys.includes('hideKeyboard'))
+      assert.deepStrictEqual(NS.st.perm, { perm: 'CAMERA', grant: false, o: { reset: true } })
+      assert.deepStrictEqual(NS.st.audioOpts, { usage: 'VOICE_COMMUNICATION' })
+    }
+
+    // 마이크(송신) · 알림 판정
+    {
+      const NF = fakeDevice('A', { screens: { main: ['보내기', 'PTT'] }, start: 'main' })
+      Object.assign(NF.st, { mic: true, now: 1796977891000, notifs: [], reads: 0, nowCalls: 0, pushAt: 0, timeOk: true })
+      const stale = { key: 'k-old', channel: 'chat_channel_v2', title: '지난 사람', text: '지난 메시지', bigText: null, when: null, postedMs: 1796970000000 }
+      const fresh = () => ({ key: 'k-new', channel: 'chat_channel_v2', title: '홍길동', text: '새 메시지', bigText: null, when: null, postedMs: NF.st.timeOk ? NF.st.now + 500 : null })
+      NF.micActive = async () => ({ ok: true, active: NF.st.mic, message: NF.st.mic ? '녹음 중' : '녹음 끝남' })
+      NF.deviceNowMs = async () => { NF.st.nowCalls++; return NF.st.timeOk ? { ok: true, ms: NF.st.now } : { ok: false, message: 'date 실패' } }
+      NF.notificationList = async () => {
+        NF.st.reads++
+        if (NF.st.pushAt && NF.st.reads === NF.st.pushAt) NF.st.notifs.push(fresh())
+        return { ok: true, list: NF.st.notifs.slice() }
+      }
+      const baseTap = NF.tap
+      NF.tap = async sel => { const r = await baseTap(sel); if (r.ok && r.node.label === '보내기') NF.st.notifs.push(fresh()); return r }
+      const nfSc = new Map(Object.entries({
+        MIC_ON: { id: 'MIC_ON', roles: ['A'], pre: [], steps: [{ dev: 'A', expect: 'micActive', timeout: 20 }], teardown: [] },
+        MIC_STUCK: { id: 'MIC_STUCK', roles: ['A'], pre: [], steps: [{ dev: 'A', expect: 'micIdle', timeout: 20 }], teardown: [] },
+        NOTI_NOW: { id: 'NOTI_NOW', roles: ['A'], pre: [], steps: [{ dev: 'A', expect: 'notification', channel: 'chat_channel', timeout: 20 }], teardown: [] },
+        NOTI_STALE: { id: 'NOTI_STALE', roles: ['A'], pre: [], steps: [{ dev: 'A', expect: 'notification', channel: 'chat_channel', since: 'item', timeout: 20 }], teardown: [] },
+        NOTI_ITEM: { id: 'NOTI_ITEM', roles: ['A'], pre: [], steps: [{ dev: 'A', do: 'tap', sel: { text: '보내기' } }, { dev: 'A', expect: 'notification', channel: 'chat_channel', textContains: '새', since: 'item', timeout: 20 }], teardown: [] },
+        NONOTI: { id: 'NONOTI', roles: ['A'], pre: [], steps: [{ dev: 'A', expect: 'noNotification', channel: 'chat_channel', timeout: 20 }], teardown: [] },
+      }))
+      const nr = (ids, o = {}) => mk({ A: NF }, { scenarios: nfSc, options: { notifPollMs: 5, ...o } }).run({ items: ids.map(id => ({ id })) })
+      const by = (r, id) => r.items.find(i => i.id === id)
+      let r1 = await nr(['MIC_ON', 'MIC_STUCK'])
+      assert.strictEqual(by(r1, 'MIC_ON').status, 'Pass', JSON.stringify(by(r1, 'MIC_ON')))
+      assert.strictEqual(by(r1, 'MIC_STUCK').status, 'Fail')
+      assert.ok(/송신이 끝나지 않음/.test(by(r1, 'MIC_STUCK').reason), by(r1, 'MIC_STUCK').reason)
+      NF.st.mic = false
+      r1 = await nr(['MIC_ON', 'MIC_STUCK'])
+      assert.strictEqual(by(r1, 'MIC_ON').status, 'Fail')
+      assert.ok(/송신 안 됨/.test(by(r1, 'MIC_ON').reason))
+      assert.strictEqual(by(r1, 'MIC_STUCK').status, 'Pass')
+      // 지난 알림만 있을 때: since 없으면 지금 떠 있는 것으로 통과, since:item 이면 Fail, noNotification 은 통과
+      NF.st.notifs = [stale]
+      const r2 = await nr(['NOTI_NOW', 'NOTI_STALE', 'NONOTI'])
+      assert.strictEqual(by(r2, 'NOTI_NOW').status, 'Pass', JSON.stringify(by(r2, 'NOTI_NOW')))
+      assert.ok(/지난 사람/.test(by(r2, 'NOTI_NOW').steps[0].message))
+      assert.strictEqual(by(r2, 'NOTI_STALE').status, 'Fail')
+      assert.ok(/알림이 오지 않았습니다 \(항목 시작 뒤\).*지금 이 앱 알림 1개/.test(by(r2, 'NOTI_STALE').reason), by(r2, 'NOTI_STALE').reason)
+      assert.strictEqual(by(r2, 'NONOTI').status, 'Pass', JSON.stringify(by(r2, 'NONOTI')))
+      // since:item — 항목 안에서 올라온 알림만 (시각 비교)
+      NF.st.notifs = [stale]
+      const calls0 = NF.st.nowCalls
+      const r3 = await nr(['NOTI_NOW', 'NOTI_ITEM'])
+      assert.strictEqual(by(r3, 'NOTI_ITEM').status, 'Pass', JSON.stringify(by(r3, 'NOTI_ITEM')))
+      assert.ok(/홍길동 — 새 메시지/.test(by(r3, 'NOTI_ITEM').steps[1].message))
+      assert.strictEqual(NF.st.nowCalls - calls0, 1, 'since:item 이 있는 항목만 시작 때 기기 시각을 읽는다')
+      // 걸러 낼 글자가 항목 중 save 로 채워지는 $var 여도 시작 때 기준은 잡는다(기준엔 dev·pkg 만 필요)
+      {
+        NF.st.notifs = [stale]
+        NF.st.screen = 'main'
+        const vsc = new Map([['NOTI_VAR', { id: 'NOTI_VAR', roles: ['A'], pre: [], teardown: [], steps: [
+          { dev: 'A', do: 'save', name: 'peerNick', sel: { text: '보내기' } },
+          { dev: 'A', do: 'tap', sel: { text: '보내기' } },
+          { dev: 'A', expect: 'notification', textContains: '$var.peerNick', since: 'item', timeout: 20 },
+        ] }]])
+        const vr = await mk({ A: NF }, { scenarios: vsc, options: { notifPollMs: 5 } }).run({ items: [{ id: 'NOTI_VAR' }] })
+        // 올라온 알림 글자는 '새 메시지' 라 '보내기' 와 안 맞는다 — 기준을 못 잡았다는 실패가 아니라 "알림이 오지 않았습니다" 여야 한다
+        assert.ok(!/알림 기준을 잡지 못했습니다/.test(vr.items[0].reason || ''), vr.items[0].reason)
+        assert.ok(/알림이 오지 않았습니다 \(항목 시작 뒤\)/.test(vr.items[0].reason), vr.items[0].reason)
+      }
+      // 기기 시각을 못 읽으면 key 로 가린다
+      NF.st.notifs = [stale]
+      NF.st.timeOk = false
+      const r4 = await nr(['NOTI_ITEM', 'NOTI_STALE'])
+      assert.strictEqual(by(r4, 'NOTI_ITEM').status, 'Pass', JSON.stringify(by(r4, 'NOTI_ITEM')))
+      assert.strictEqual(by(r4, 'NOTI_STALE').status, 'Fail')
+      NF.st.timeOk = true
+      // noNotification: 기다리는 동안 새로 뜨면 Fail (기준을 잡은 뒤 두 번째 읽기에서 올라옴)
+      NF.st.notifs = [stale]
+      NF.st.reads = 0
+      NF.st.pushAt = 2
+      const r5 = await nr(['NONOTI'])
+      assert.strictEqual(r5.items[0].status, 'Fail', JSON.stringify(r5.items[0]))
+      assert.ok(/뜨면 안 되는 알림이 떴습니다.*홍길동/.test(r5.items[0].reason), r5.items[0].reason)
+      NF.st.pushAt = 0
+      // 알림 목록을 못 읽으면 noNotification 도 통과시키지 않는다
+      NF.notificationList = async () => ({ ok: false, message: 'Permission Denial', list: [] })
+      const r6 = await nr(['NONOTI', 'NOTI_NOW'])
+      assert.strictEqual(by(r6, 'NONOTI').status, 'Fail')
+      assert.ok(/기준 시점을 잡지 못했습니다|판정할 수 없습니다/.test(by(r6, 'NONOTI').reason), by(r6, 'NONOTI').reason)
+      assert.ok(/알림 목록을 읽지 못했습니다: Permission Denial/.test(by(r6, 'NOTI_NOW').reason), by(r6, 'NOTI_NOW').reason)
+      assert.ok(/since:item/.test(describeStep({ dev: 'A', expect: 'notification', channel: 'chat', since: 'item' })))
+    }
+
+    // 앱 로그 판정 (expect:'log') · 여럿 중 하나 (expect:'any')
+    {
+      // 지침 §6.6 줄 모양 — threadtime 머리 + flutter 태그
+      const L = msg => `12-14 15:29:01.123  4321  4388 I flutter : ${msg}`
+      const LG = fakeDevice('A', { screens: { main: ['보내기', '수신', '저장실패'] }, start: 'main' })
+      const pushOn = { 보내기: [L('[EffectSound] sendStart'), L('[EffectSound] EffectSoundType.silence')], 수신: [L('[AudioSave] 수신 스트림 시작 (key=ch1_3, senderName=테스터)'), L('[AudioOutputFfi] start(16000, 1) → 0')], 저장실패: [L('[AudioSave] ⚠️ stale 버퍼 정리')] }
+      const lgTap = LG.tap
+      LG.tap = async sel => { const r = await lgTap(sel); if (r.ok) LG.st.logs.push(...(pushOn[r.node.label] || [])); return r }
+      const rules = { events: { sendStart: '\\[EffectSound\\] sendStart', rxStart: '\\[AudioSave\\] 수신 스트림 시작', play: '\\[AudioOutputFfi\\] start\\(', stale: 'stale 버퍼 정리' }, ignore: ['EffectSoundType\\.silence'] }
+      const tap = t => ({ dev: 'A', do: 'tap', sel: { text: t } })
+      const sc1 = (id, steps) => [id, { id, roles: ['A'], pre: [], steps, teardown: [] }]
+      const lgSc = new Map([
+        sc1('EV', [tap('보내기'), { dev: 'A', expect: 'log', event: 'sendStart', timeout: 20 }]),
+        sc1('OLD', [{ dev: 'A', expect: 'log', match: 'OLD_LINE', timeout: 20 }]),
+        sc1('ITEM', [tap('보내기'), tap('수신'), { dev: 'A', expect: 'log', event: 'sendStart', since: 'item', timeout: 20 }]),
+        sc1('ACT', [tap('보내기'), tap('수신'), { dev: 'A', expect: 'log', event: 'sendStart', timeout: 20 }]),
+        sc1('SLEEP', [tap('보내기'), { dev: 'A', do: 'sleep', ms: 1 }, { dev: 'A', expect: 'log', event: 'sendStart', timeout: 20 }]),
+        sc1('STEP', [tap('보내기'), { dev: 'A', expect: 'log', event: 'sendStart', since: 'step', timeout: 20 }]),
+        sc1('CNT2', [tap('보내기'), tap('보내기'), { dev: 'A', expect: 'log', event: 'sendStart', since: 'item', count: 2, timeout: 20 }]),
+        sc1('CNT3', [tap('보내기'), tap('보내기'), { dev: 'A', expect: 'log', event: 'sendStart', since: 'item', count: 3, timeout: 20 }]),
+        sc1('ABS_OK', [tap('수신'), { dev: 'A', expect: 'log', event: 'stale', absent: true, timeout: 20 }]),
+        sc1('ABS_BAD', [tap('저장실패'), { dev: 'A', expect: 'log', event: 'stale', absent: true, timeout: 20 }]),
+        sc1('ABS_EMPTY', [{ dev: 'A', expect: 'log', event: 'stale', absent: true, since: 'step', timeout: 20 }]),
+        sc1('SILENCE', [tap('보내기'), { dev: 'A', expect: 'log', match: 'EffectSoundType\\.silence', timeout: 20 }]),
+        sc1('UNKNOWN', [{ dev: 'A', expect: 'log', event: 'nope', timeout: 20 }]),
+        sc1('LATE', [{ dev: 'A', expect: 'log', match: 'LATE_LINE', since: 'step', timeout: 3000 }]),
+        sc1('ANY_LOG', [tap('수신'), { dev: 'A', expect: 'any', timeout: 20, of: [{ expect: 'audioPlaying' }, { expect: 'log', event: 'rxStart' }] }]),
+        sc1('ANY_NONE', [tap('보내기'), { dev: 'A', expect: 'any', timeout: 20, of: [{ expect: 'audioPlaying' }, { expect: 'log', event: 'rxStart' }] }]),
+      ])
+      LG.st.logs.push(L('OLD_LINE before item'), L('[EffectSound] sendStart'))
+      const lr = (ids, roleExtra = { log: rules }) => mk({ A: LG }, { scenarios: lgSc, roleExtra }).run({ items: ids.map(id => ({ id })) })
+      const by = (r, id) => r.items.find(i => i.id === id)
+      const r1 = await lr(['EV', 'OLD', 'ITEM', 'ACT', 'SLEEP', 'STEP', 'CNT2', 'CNT3', 'ABS_OK', 'ABS_BAD', 'ABS_EMPTY', 'SILENCE', 'UNKNOWN'])
+      const st = id => by(r1, id).status
+      assert.strictEqual(st('EV'), 'Pass', JSON.stringify(by(r1, 'EV')))
+      assert.ok(/로그 1건\(이벤트 sendStart, 직전 동작 뒤\): .*\[EffectSound\] sendStart/.test(by(r1, 'EV').steps[1].message), by(r1, 'EV').steps[1].message)
+      assert.strictEqual(st('OLD'), 'Fail', '항목 시작 전 줄은 보지 않는다')
+      assert.ok(/로그가 나오지 않았습니다\(\/OLD_LINE\/, 직전 동작 뒤\) — 0건/.test(by(r1, 'OLD').reason), by(r1, 'OLD').reason)
+      assert.strictEqual(st('ITEM'), 'Pass', 'since:item 은 뒤 동작과 상관없이 항목 시작부터')
+      assert.strictEqual(st('ACT'), 'Fail', 'since:action 은 직전 동작(수신) 뒤만 — 그 전 보내기 줄은 안 본다')
+      assert.strictEqual(st('SLEEP'), 'Pass', 'sleep 은 직전 동작 표시를 바꾸지 않는다')
+      assert.strictEqual(st('STEP'), 'Fail', 'since:step 은 이 판정 시작 뒤에 온 줄만')
+      assert.strictEqual(st('CNT2'), 'Pass', JSON.stringify(by(r1, 'CNT2')))
+      assert.strictEqual(st('CNT3'), 'Fail')
+      assert.ok(/3건 이상.*— 2건/.test(by(r1, 'CNT3').reason), by(r1, 'CNT3').reason)
+      assert.strictEqual(st('ABS_OK'), 'Pass')
+      assert.ok(/로그 없음\(이벤트 stale/.test(by(r1, 'ABS_OK').steps[1].message))
+      assert.strictEqual(st('ABS_BAD'), 'Fail')
+      assert.ok(/나오면 안 되는 로그가 나왔습니다\(이벤트 stale.*stale 버퍼 정리/.test(by(r1, 'ABS_BAD').reason), by(r1, 'ABS_BAD').reason)
+      assert.ok(by(r1, 'ABS_BAD').evidence.some(e => e.endsWith('A-logcat.txt')), '실패면 구간 logcat 을 증거로')
+      // 구간이 통째로 비면(logcat 수집 끊김) absent 도 통과가 아니라 판정 불가 → Fail
+      assert.strictEqual(st('ABS_EMPTY'), 'Fail')
+      assert.ok(/구간 logcat 이 비어 판정할 수 없습니다/.test(by(r1, 'ABS_EMPTY').reason), by(r1, 'ABS_EMPTY').reason)
+      assert.strictEqual(st('SILENCE'), 'Fail', '앱의 logIgnore(무음 효과음)는 판정에서 뺀다')
+      assert.strictEqual(st('UNKNOWN'), 'Fail')
+      assert.ok(/이 앱에 없는 로그 이벤트: nope \(있는 것: sendStart/.test(by(r1, 'UNKNOWN').reason), by(r1, 'UNKNOWN').reason)
+      // 사전이 없는 앱
+      const r0 = await lr(['EV'], {})
+      assert.ok(/로그 이벤트 사전이 없습니다/.test(r0.items[0].reason), r0.items[0].reason)
+      // 기다리는 동안 늦게 들어온 줄
+      setTimeout(() => LG.st.logs.push(L('LATE_LINE')), 40)
+      const r2 = await lr(['LATE'])
+      assert.strictEqual(r2.items[0].status, 'Pass', JSON.stringify(r2.items[0]))
+      // any: 재생 감지는 아니지만 수신 로그로 통과 / 둘 다 아니면 Fail
+      LG.st.playing = false
+      const r3 = await lr(['ANY_LOG', 'ANY_NONE'])
+      assert.strictEqual(by(r3, 'ANY_LOG').status, 'Pass', JSON.stringify(by(r3, 'ANY_LOG')))
+      assert.ok(/하나 맞음 — .*log.*로그 1건/.test(by(r3, 'ANY_LOG').steps[1].message), by(r3, 'ANY_LOG').steps[1].message)
+      assert.strictEqual(by(r3, 'ANY_NONE').status, 'Fail')
+      assert.ok(/어느 것도 맞지 않았습니다 — .*소리를 내지 않습니다.*로그가 나오지 않았습니다/.test(by(r3, 'ANY_NONE').reason), by(r3, 'ANY_NONE').reason)
+      LG.st.playing = true
+      const r4 = await lr(['ANY_NONE'])
+      assert.strictEqual(r4.items[0].status, 'Pass', '재생 감지로도 통과')
+      // logcat 훅이 없으면 판정하지 않는다
+      const noHook = createRunner({ roles: { A: { driver: LG, pkg: 'net.app', variantId: 'free', log: rules } }, scenarios: lgSc, options: { settleMs: 0, pollMs: 10 } })
+      const r5 = await noHook.run({ items: [{ id: 'EV' }] })
+      assert.ok(/logcat 을 받을 수 없어/.test(r5.items[0].reason), r5.items[0].reason)
+
+      // 순수 함수
+      const rule = logRuleOf({ event: 'rxStart' }, rules)
+      assert.ok(rule.ok && rule.what === '이벤트 rxStart')
+      assert.strictEqual(logRuleOf({ match: '(' }, rules).ok, false)
+      assert.strictEqual(logRuleOf({ match: 'x' }).ok, true, '사전 없이 match 는 된다')
+      const lines = [L('[AudioSave] 수신 스트림 시작 (key=a)'), '', L('[AudioSave] 수신 스트림 종료 (key=a)'), L('[AudioSave] 수신 스트림 시작 (key=b)')]
+      assert.strictEqual(matchLogLines(lines, rule.re, rule.ignore).length, 2)
+      assert.strictEqual(matchLogLines([L('[EffectSound] EffectSoundType.silence')], /EffectSound/, [/EffectSoundType\.silence/]).length, 0)
+      assert.strictEqual(logStartMark('item', { itemMarks: { A: 3 }, actionMarks: { A: 7 } }, 'A', 9), 3)
+      assert.strictEqual(logStartMark('action', { itemMarks: { A: 3 }, actionMarks: { A: 7 } }, 'A', 9), 7)
+      assert.strictEqual(logStartMark('action', { itemMarks: { A: 3 }, actionMarks: {} }, 'A', 9), 3, '동작이 아직 없으면 항목 시작')
+      assert.strictEqual(logStartMark(undefined, { itemMarks: { A: 0 } }, 'A'), 0, '0 도 올바른 표시')
+      assert.strictEqual(logStartMark('step', {}, 'A', 9), 9)
+      assert.strictEqual(logStartMark('item', { itemMarks: {} }, 'B'), null)
+      assert.ok(/이벤트:rxStart 없어야 함/.test(describeStep({ dev: 'A', expect: 'log', event: 'rxStart', absent: true })))
+      assert.ok(/audioPlaying \| log:rxStart/.test(describeStep({ dev: 'A', expect: 'any', of: [{ expect: 'audioPlaying' }, { expect: 'log', event: 'rxStart' }] })))
+    }
+
+    // adb 가 끝내 기기를 못 찾은 실패는 Fail 이 아니라 Blocked(환경)
+    {
+      const DC = fakeDevice('A', { screens, start: 'main' })
+      DC.tap = async () => ({ ok: false, message: "기기 연결 끊김: adb: device 'R3C' not found" })
+      const dcSc = new Map([['DC', { id: 'DC', roles: ['A'], pre: [], steps: [{ dev: 'A', do: 'tap', sel: { text: 'PTT' } }], teardown: [] }]])
+      const rd = await mk({ A: DC }, { scenarios: dcSc }).run({ items: [{ id: 'DC' }] })
+      assert.strictEqual(rd.items[0].status, 'Blocked', JSON.stringify(rd.items[0]))
+      assert.ok(rd.items[0].reason.startsWith('환경 문제(기기 연결 끊김)'), rd.items[0].reason)
+    }
+
+    // 증거 XML: 배정된 계정 값과 •●* 칸, random 값은 가리고 저장한다
+    {
+      const MX = fakeDevice('A', { screens, start: 'main' })
+      MX.dump = async () => ({ ok: true, xml: '<hierarchy><node text="qa_A" bounds="[0,0][1,1]" /><node text="●●●●" bounds="[0,0][1,1]" /><node text="채널 test1" bounds="[0,0][1,1]" /></hierarchy>', nodes: [] })
+      const saved = {}
+      const mxSc = new Map([['MX', { id: 'MX', roles: ['A'], pre: [], steps: [{ do: 'random', name: 'np', len: 6 }, { dev: 'A', expect: 'visible', sel: { text: '없음' }, timeout: 10 }], teardown: [] }]])
+      const rm = await createRunner({
+        roles: { A: { driver: MX, pkg: 'net.app', account: { id: 'qa_A', password: 'pw1234' } } }, scenarios: mxSc,
+        options: { settleMs: 0, pollMs: 10 },
+        hooks: { evidence: async (id, dev, file, data) => { saved[file] = data; return file } },
+      }).run({ items: [{ id: 'MX' }] })
+      assert.strictEqual(rm.items[0].status, 'Fail')
+      assert.ok(saved['A-screen.xml'], '화면 구조 증거 저장')
+      assert.ok(!saved['A-screen.xml'].includes('qa_A') && !saved['A-screen.xml'].includes('●'), saved['A-screen.xml'])
+      assert.ok(saved['A-screen.xml'].includes('채널 test1') && saved['A-screen.xml'].includes('(가림)'))
+      assert.deepStrictEqual(secretValues({ A: { account: { id: 'x1', n: 5, o: null } }, B: {} }, ['r1']), ['x1', '5', 'r1'])
+    }
+
+    // 결과 종류: blockKind / skipKind / hold
+    {
+      assert.strictEqual(by('PRE_FAIL').blockKind, 'pre')
+      assert.strictEqual(by('NO_ACCOUNT').blockKind, 'env', '계정 값이 없어 사전 조건이 실패하면 환경')
+      assert.strictEqual(by('IOS_1').skipKind, 'na')
+      assert.strictEqual(by('ADMIN_ONLY').skipKind, 'na')
+      assert.strictEqual(by('PASS_1').blockKind, undefined)
+      assert.strictEqual(r3.items[0].blockKind, 'env', '기기 부족')
+      assert.strictEqual(rs.items[0].skipKind, 'step', 'skip 단계')
+      assert.strictEqual(r6.items[0].blockKind, 'app', '사람이 진행 불가')
+      assert.strictEqual(after.blockKind, 'env', 'APK 설치 실패')
+      const kSc = new Map([
+        ['TOOL', { id: 'TOOL', roles: ['A'], pre: [{ use: '없는 절차', dev: 'A' }], steps: [{ dev: 'A', do: 'stop' }], teardown: [] }],
+        ['ACC_STEP', { id: 'ACC_STEP', roles: ['A'], pre: [], steps: [{ dev: 'A', do: 'type', value: '$account.phone' }], teardown: [] }],
+        ['ASKK', { id: 'ASKK', roles: ['A'], pre: [], steps: [{ do: 'ask', message: '들리나요?' }], teardown: [] }],
+      ])
+      answers = [{ result: 'Blocked', note: '서버 점검 중' }, { result: 'Skipped' }, { result: 'Hold', note: '소리 크기 애매' }, { result: 'Hold' }]
+      const rk = await mk({ A: fakeDevice('A', { screens, start: 'main' }) }, { scenarios: kSc }).run({ items: [{ id: 'TOOL' }, { id: 'ACC_STEP' }, { id: 'ASKK' }, { id: 'ASKK' }, { id: 'ASKK' }, { id: 'ASKK' }] })
+      assert.deepStrictEqual(rk.items.map(i => [i.status, i.blockKind || i.skipKind || (i.hold ? 'hold' : '')]),
+        [['Blocked', 'tool'], ['Blocked', 'env'], ['Blocked', 'app'], ['Skipped', 'human'], ['To do', 'hold'], ['To do', 'hold']], JSON.stringify(rk.items.map(i => i.reason)))
+      assert.ok(rk.items[0].reason.startsWith('실행 오류'))
+      assert.strictEqual(rk.items[4].reason, '확인 필요: 소리 크기 애매')
+      assert.strictEqual(rk.items[5].reason, '확인 필요')
+      assert.strictEqual(rk.stopped, false, '확인 필요는 실행을 멈추지 않는다')
+      // 레인 합치기: 고른(가장 나쁜) 레인의 종류만
+      const m1 = mergeLaneResults('X', { A: { status: 'Skipped', skipKind: 'na' }, B: { status: 'Blocked', blockKind: 'env', reason: '연결 끊김' } })
+      assert.strictEqual(m1.status, 'Blocked')
+      assert.strictEqual(m1.blockKind, 'env')
+      assert.strictEqual(m1.skipKind, undefined)
+      assert.deepStrictEqual(m1.lanes.A, { status: 'Skipped', reason: '', durationMs: 0, skipKind: 'na' })
+      const m2 = mergeLaneResults('X', { A: { status: 'To do', hold: true, reason: '확인 필요' }, B: { status: 'Pass' } })
+      assert.strictEqual(m2.hold, true)
+      const m3 = mergeLaneResults('X', { A: { status: 'To do', hold: true }, B: { status: 'Fail', reason: 'x' } })
+      assert.strictEqual(m3.hold, undefined, '실패한 레인이 고르면 확인 필요 표시는 없다')
+    }
+
+    // exclusive: 공용 데이터를 바꾸는 항목은 레인에 넣지 않는다
+    assert.strictEqual(isSingleDevice({ roles: ['A'] }), true)
+    assert.strictEqual(isSingleDevice({ roles: ['A'], exclusive: true }), false)
+    assert.strictEqual(isSingleDevice({ roles: ['A'], exclusive: false }), true)
+    {
+      const exSc = new Map([['EX', { id: 'EX', roles: ['A'], exclusive: true, pre: [], steps: [{ dev: 'A', expect: 'visible', sel: { text: 'PTT' } }], teardown: [] }]])
+      const EA = fakeDevice('A', { screens, start: 'main' })
+      const EB = fakeDevice('B', { screens, start: 'main' })
+      const prog = []
+      const lo = await createLaneRunner({ roles: { A: { driver: EA, pkg: 'net.app', variantId: 'free' }, B: { driver: EB, pkg: 'net.app', variantId: 'free' } }, scenarios: exSc, options: { settleMs: 0, pollMs: 10 }, hooks: { progress: e => prog.push(e) } })
+        .run({ items: [{ id: 'EX' }] })
+      assert.strictEqual(lo.items[0].status, 'Pass')
+      assert.ok(!lo.items[0].lanes, 'exclusive 항목은 한 번만 (레인 결과 없음)')
+      assert.ok(prog.some(e => e.type === 'phase' && e.phase === 'lanes' && e.single === 0 && e.rest === 1))
+    }
+
+    // 기기 상태 되돌리기: 처음 바꾸기 전 상태를 읽어 두고 teardown 뒤에도 다르면 되돌린다
+    {
+      const SD = fakeDevice('A', { screens, start: 'main' })
+      const state = { 'android.permission.CAMERA': true, 'android.permission.RECORD_AUDIO': null, overlay: 'default', location: false }
+      const calls = []
+      SD.permissionState = async (pkg, perm) => {
+        const full = perm.includes('.') ? perm : `android.permission.${perm}`
+        return state[full] === null ? { ok: false, message: '읽기 실패' } : { ok: true, value: state[full] }
+      }
+      SD.permission = async (pkg, perm, grant, o) => { calls.push(`perm ${perm} ${grant}${o?.reset ? ' reset' : ''}`); state[`android.permission.${perm}`] = grant; return { ok: true } }
+      SD.overlayState = async () => ({ ok: true, value: state.overlay })
+      SD.overlay = async (pkg, allow) => { calls.push(`overlay ${allow}`); state.overlay = allow ? 'allow' : 'deny'; return { ok: true } }
+      SD.setOverlayMode = async (pkg, mode) => { calls.push(`overlayMode ${mode}`); state.overlay = mode; return { ok: true } }
+      SD.locationState = async () => ({ ok: true, value: state.location })
+      SD.location = async on => { calls.push(`location ${on}`); state.location = on; return { ok: true } }
+      const stSc = new Map([['ST', { id: 'ST', roles: ['A'], pre: [], steps: [
+        { dev: 'A', do: 'permission', perm: 'CAMERA', grant: false },
+        { dev: 'A', do: 'permission', perm: 'CAMERA', grant: false, reset: true },
+        { dev: 'A', do: 'permission', perm: 'RECORD_AUDIO', grant: true },
+        { dev: 'A', do: 'overlay', allow: true },
+        { dev: 'A', do: 'location', on: true },
+        { dev: 'A', expect: 'visible', sel: { text: '없음' }, timeout: 10 },
+      ], teardown: [{ dev: 'A', do: 'overlay', allow: false }, { dev: 'A', do: 'location', on: false }] }]])
+      const rst = await mk({ A: SD }, { scenarios: stSc }).run({ items: [{ id: 'ST' }] })
+      const it = rst.items[0]
+      assert.strictEqual(it.status, 'Fail')
+      assert.deepStrictEqual(calls, [
+        'perm CAMERA false', 'perm CAMERA false reset', 'perm RECORD_AUDIO true', 'overlay true', 'location true',
+        'overlay false', 'location false',
+        'perm CAMERA true', 'overlayMode default',
+      ], '실패해도 원래 값으로: 위치는 teardown 이 되돌렸으니 그대로, 오버레이는 deny 가 아니라 원래(default)로')
+      assert.strictEqual(state['android.permission.CAMERA'], true)
+      assert.ok(it.notes.some(n => /CAMERA 을\(를\) 원래대로\(true\)/.test(n)), it.notes.join(' | '))
+      assert.ok(it.notes.some(n => /RECORD_AUDIO: 바꾸기 전 상태를 읽지 못해/.test(n)), it.notes.join(' | '))
+      // 원래 거부였던 권한을 허용했다면 되돌릴 때는 거부 + 다시 묻기 초기화
+      state['android.permission.CAMERA'] = false
+      calls.length = 0
+      const s2 = new Map([['S2', { id: 'S2', roles: ['A'], pre: [], steps: [{ dev: 'A', do: 'permission', perm: 'CAMERA', grant: true }], teardown: [] }]])
+      await mk({ A: SD }, { scenarios: s2 }).run({ items: [{ id: 'S2' }] })
+      assert.deepStrictEqual(calls, ['perm CAMERA true', 'perm CAMERA false reset'])
+      // 리뷰 지적: teardown 이 정한 값은 되돌리지 않는다 (teardown 에서 처음 바꾼 권한도, 본문에서 바꾼 뒤 teardown 이 다시 정한 권한도)
+      state['android.permission.CAMERA'] = false
+      state['android.permission.RECORD_AUDIO'] = false
+      calls.length = 0
+      const s3 = new Map([['S3', { id: 'S3', roles: ['A'], pre: [], steps: [{ dev: 'A', do: 'permission', perm: 'CAMERA', grant: false }],
+        teardown: [{ dev: 'A', do: 'permission', perm: 'CAMERA', grant: true }, { dev: 'A', do: 'permission', perm: 'RECORD_AUDIO', grant: true }] }]])
+      await mk({ A: SD }, { scenarios: s3 }).run({ items: [{ id: 'S3' }] })
+      assert.deepStrictEqual(calls, ['perm CAMERA false', 'perm CAMERA true', 'perm RECORD_AUDIO true'], 'teardown 의 허용이 마지막')
+      // 앱 데이터 삭제 뒤에는 그 전에 읽은 권한 상태를 버리고, 그 앱 권한은 이 항목에서 되돌리지 않는다
+      state['android.permission.CAMERA'] = true
+      calls.length = 0
+      const s4 = new Map([['S4', { id: 'S4', roles: ['A'], pre: [], steps: [
+        { dev: 'A', do: 'permission', perm: 'CAMERA', grant: false },
+        { dev: 'A', do: 'clearData' },
+        { dev: 'A', do: 'permission', perm: 'CAMERA', grant: true },
+      ], teardown: [] }]])
+      const prevClear = SD.clearData
+      SD.clearData = async () => { state['android.permission.CAMERA'] = false; return { ok: true } }
+      await mk({ A: SD }, { scenarios: s4 }).run({ items: [{ id: 'S4' }] })
+      SD.clearData = prevClear
+      assert.deepStrictEqual(calls, ['perm CAMERA false', 'perm CAMERA true'], '앱 데이터를 지운 항목은 그 앱 권한을 되돌리지 않는다')
+    }
+
+    // 통과 뒤 안정 확인(settle) · 자동 미확인 기대(unverified)
+    {
+      const scr = { ...screens, popup: ['채널 test1', '로그아웃 후 재시도', '확인'] }
+      const OK_STEPS = [{ dev: 'A', expect: 'visible', sel: { text: '채널 test1' } }]
+      const sc = (id, extra = {}) => [id, { id, roles: ['A'], pre: [], steps: OK_STEPS, teardown: [], ...extra }]
+      const SS = new Map([
+        sc('PLAIN'),
+        sc('ST_CRASH', { settle: 400 }),
+        sc('ST_FG', { settle: 400 }),
+        sc('ST_FG_OK', { settle: 400, allowBackground: true }),
+        sc('ST_OUT', { settle: 100 }),
+        sc('ST_APP'),
+        sc('ST_OFF', { settle: 0 }),
+        sc('ST_STOP', { settle: 5000 }),
+        sc('ST_QUIET', { settle: 100 }),
+        sc('UV', { unverified: ['소리 들림', '상대 기기 수신 표시'], covers: '화면 표시' }),
+        sc('UV_FAILSTEP', { unverified: ['소리 들림'], steps: [{ dev: 'A', expect: 'visible', sel: { text: '없음' }, timeout: 10 }] }),
+      ])
+      const fgDevice = (seq) => {
+        const d = fakeDevice('A', { screens: scr, start: 'main' })
+        d.st.fgReads = 0
+        d.currentActivity = async () => { const p = typeof seq === 'function' ? seq(d.st.fgReads++) : 'net.app'; return { ok: true, pkg: p, activity: `${p}/.Main` } }
+        return d
+      }
+      const steps = r => r.steps.filter(x => x.part === 'settle')
+      const o = { stablePollMs: 20 }
+
+      // 기본은 끔 — 시나리오 settle 도 앱 기본값도 없으면 안정 확인을 하지 않는다 (기존 실행이 느려지지 않게)
+      const D0 = fgDevice(() => 'com.sec.android.app.launcher')
+      const t0 = Date.now()
+      const r0 = await mk({ A: D0 }, { scenarios: SS, options: o }).run({ items: [{ id: 'PLAIN' }] })
+      assert.strictEqual(r0.items[0].status, 'Pass', JSON.stringify(r0.items[0]))
+      assert.strictEqual(steps(r0.items[0]).length, 0, '기본은 안정 확인 없음')
+      assert.strictEqual(D0.st.fgReads, 0, '앞 화면도 읽지 않는다')
+      assert.ok(Date.now() - t0 < 1000)
+
+      // ① 크래시: 통과 뒤에 FATAL EXCEPTION 이 찍히면 Fail, 사유가 겹치지 않는다
+      const D1 = fgDevice()
+      setTimeout(() => D1.st.logs.push('E AndroidRuntime: FATAL EXCEPTION: main', 'E AndroidRuntime: Process: net.app, PID: 1'), 60)
+      const r1 = await mk({ A: D1 }, { scenarios: SS, options: o }).run({ items: [{ id: 'ST_CRASH' }] })
+      assert.strictEqual(r1.items[0].status, 'Fail')
+      assert.ok(/^통과 뒤 \d+초 안에 크래시: .*FATAL EXCEPTION.*\(역할 A\)$/.test(r1.items[0].reason), r1.items[0].reason)
+      assert.ok(!r1.items[0].reason.includes(' / '), '끝의 크래시 확인이 같은 크래시를 다시 붙이지 않는다')
+      assert.ok(r1.items[0].evidence.some(e => e.endsWith('A-logcat.txt')) && r1.items[0].evidence.some(e => e.endsWith('A-screen.png')))
+      // 본 절차 중에 이미 난 크래시는 "통과 뒤" 가 아니라 기존 크래시 사유로
+      const D1b = fakeDevice('A', { screens: scr, start: 'consent', transitions: { '동의하기': 'main' }, crashOnTap: '동의하기' })
+      const r1b = await mk({ A: D1b }, { scenarios: new Map([sc('ST_PRE', { settle: 100, steps: [{ dev: 'A', do: 'tap', sel: { text: '동의하기' } }, ...OK_STEPS] })]), options: o })
+        .run({ items: [{ id: 'ST_PRE' }] })
+      assert.strictEqual(r1b.items[0].status, 'Fail')
+      assert.ok(/^크래시: /.test(r1b.items[0].reason), r1b.items[0].reason)
+      assert.ok(steps(r1b.items[0])[0].ok, '절차 중 크래시는 안정 확인의 실패로 세지 않는다')
+
+      // ② 앞 화면 이탈: 확인 중 런처가 앞으로 오면 Fail / allowBackground 면 통과 / 시작부터 밖이면 보지 않음
+      const leave = n => (n < 2 ? 'net.app' : 'com.sec.android.app.launcher')
+      const r2 = await mk({ A: fgDevice(leave) }, { scenarios: SS, options: o }).run({ items: [{ id: 'ST_FG' }] })
+      assert.strictEqual(r2.items[0].status, 'Fail')
+      assert.ok(/^통과 뒤 \d+초 안에 앱이 앞 화면에서 벗어났습니다\(역할 A, 지금: com\.sec\.android\.app\.launcher/.test(r2.items[0].reason), r2.items[0].reason)
+      const D2b = fgDevice(leave)
+      const r2b = await mk({ A: D2b }, { scenarios: SS, options: o }).run({ items: [{ id: 'ST_FG_OK' }] })
+      assert.strictEqual(r2b.items[0].status, 'Pass')
+      assert.strictEqual(D2b.st.fgReads, 0, 'allowBackground 면 앞 화면을 읽지 않는다')
+      const r2c = await mk({ A: fgDevice(() => 'com.sec.android.app.launcher') }, { scenarios: SS, options: o }).run({ items: [{ id: 'ST_OUT' }] })
+      assert.strictEqual(r2c.items[0].status, 'Pass', '시나리오가 일부러 앱 밖으로 나간 채 끝난 항목')
+      assert.ok(/확인 시작 때 앞 화면이 com\.sec\.android\.app\.launcher — 앱 이탈은 보지 않음/.test(steps(r2c.items[0])[0].message), steps(r2c.items[0])[0].message)
+
+      // ③ 오류 팝업: 앱 기본값(settleMs·errorPopups)으로 켜고, 시나리오 settle:0 이면 끈다
+      const STABLE = { roleExtra: { stable: { settleMs: 400, errorPopups: [{ textContains: '로그아웃 후 재시도' }] } } }
+      const D3 = fgDevice()
+      setTimeout(() => { D3.st.screen = 'popup' }, 60)
+      const r3 = await mk({ A: D3 }, { scenarios: SS, options: o, ...STABLE }).run({ items: [{ id: 'ST_APP' }] })
+      assert.strictEqual(r3.items[0].status, 'Fail')
+      assert.ok(/^통과 뒤 \d+초 안에 오류 팝업이 떴습니다\(역할 A\): "로그아웃 후 재시도"/.test(r3.items[0].reason), r3.items[0].reason)
+      const D3b = fgDevice()
+      D3b.st.screen = 'popup'
+      const r3b = await mk({ A: D3b }, { scenarios: SS, options: o, ...STABLE }).run({ items: [{ id: 'ST_OFF' }] })
+      assert.strictEqual(r3b.items[0].status, 'Pass', 'settle:0 은 앱 기본값을 끈다')
+      assert.strictEqual(steps(r3b.items[0]).length, 0)
+      const r3c = await mk({ A: fgDevice() }, { scenarios: SS, options: o, ...STABLE }).run({ items: [{ id: 'ST_QUIET' }] })
+      assert.strictEqual(r3c.items[0].status, 'Pass')
+      assert.ok(/0초 동안 크래시·앱 이탈·오류 팝업 없음|1초 동안 크래시·앱 이탈·오류 팝업 없음/.test(steps(r3c.items[0])[0].message), steps(r3c.items[0])[0].message)
+
+      // ④ 중단: 안정 확인 기다림 도중에도 바로 멈춘다
+      const R4 = mk({ A: fgDevice() }, { scenarios: SS, options: o })
+      const t4 = Date.now()
+      setTimeout(() => R4.stop(), 80)
+      const r4 = await R4.run({ items: [{ id: 'ST_STOP' }, { id: 'PLAIN' }] })
+      assert.strictEqual(r4.items[0].status, 'To do')
+      assert.strictEqual(r4.items[0].reason, '중단됨')
+      assert.strictEqual(r4.items[1].reason, '중단됨')
+      assert.ok(Date.now() - t4 < 2000, `안정 확인 5초를 다 기다리지 않는다 (${Date.now() - t4}ms)`)
+
+      // ⑤ 자동 미확인 기대 → 사람에게 묻는다: 답대로 Pass / Fail / 확인 필요
+      asks.length = 0
+      answers = [{ result: 'Pass' }, { result: 'Fail', note: '소리 안 남' }, { result: 'Hold', note: '이어폰 없음' }]
+      const r5 = await mk({ A: fgDevice() }, { scenarios: SS, options: o }).run({ items: [{ id: 'UV', expected: '수신음이 들린다' }, { id: 'UV' }, { id: 'UV' }, { id: 'UV_FAILSTEP' }] })
+      assert.deepStrictEqual(r5.items.map(x => x.status), ['Pass', 'Fail', 'To do', 'Fail'])
+      assert.strictEqual(asks.length, 3, '본 절차가 실패한 항목은 묻지 않는다')
+      assert.ok(/자동으로 확인하지 못한 기대.*\n- 소리 들림\n- 상대 기기 수신 표시/s.test(asks[0].message), asks[0].message)
+      assert.strictEqual(asks[0].detail.expected, '수신음이 들린다', '체크리스트 기대 결과도 함께 보인다')
+      assert.ok(r5.items[0].steps.some(x => x.part === 'unverified' && x.ok))
+      assert.strictEqual(r5.items[1].reason, '사람 판정 Fail — 소리 안 남')
+      assert.strictEqual(r5.items[2].hold, true)
+      assert.strictEqual(r5.items[2].reason, '확인 필요: 이어폰 없음')
+
+      // 본 절차에 ask 가 있는 항목은 따로 다시 묻지 않는다 / 기준표 "사람 판정" 이면 자동 질문에 목록을 덧붙인다
+      asks.length = 0
+      answers = [{ result: 'Pass' }, { result: 'Pass' }]
+      const SJ = new Map([sc('UV_ASK', { unverified: ['소리 들림'], steps: [...OK_STEPS, { do: 'ask', message: '소리가 들립니까?' }] }), sc('UV_JUDGE', { unverified: ['소리 들림'] })])
+      const r5b = await mk({ A: fgDevice() }, { scenarios: SJ, options: o }).run({ items: [{ id: 'UV_ASK' }, { id: 'UV_JUDGE', execMode: '사람 판정', expected: '들린다' }] })
+      assert.deepStrictEqual(r5b.items.map(x => x.status), ['Pass', 'Pass'])
+      assert.strictEqual(asks.length, 2, JSON.stringify(asks.map(a => a.message)))
+      assert.strictEqual(asks[0].message, '소리가 들립니까?')
+      assert.ok(/기대 결과: 들린다\n자동으로 확인하지 못한 기대:\n- 소리 들림/.test(asks[1].message), asks[1].message)
+
+      // ⑥ 물을 수 없으면(ask 훅 없음) 확인 필요(hold) — 시트에는 쓰지 않는다
+      const D6 = fgDevice()
+      const r6 = await createRunner({ roles: { A: { driver: D6, pkg: 'net.app', variantId: 'free' } }, scenarios: SS, options: { settleMs: 0, pollMs: 10 }, hooks: {} })
+        .run({ items: [{ id: 'UV' }] })
+      assert.strictEqual(r6.items[0].status, 'To do')
+      assert.strictEqual(r6.items[0].hold, true)
+      assert.strictEqual(r6.items[0].reason, '확인 필요: 자동 미확인 — 소리 들림, 상대 기기 수신 표시')
+      assert.ok(r6.items[0].steps.some(x => x.part === 'unverified' && /확인 필요로 남김/.test(x.message)))
+      // askUnverified:false 옵션도 같다 (무인 실행)
+      const r6b = await mk({ A: fgDevice() }, { scenarios: SS, options: { ...o, askUnverified: false } }).run({ items: [{ id: 'UV' }] })
+      assert.strictEqual(r6b.items[0].hold, true)
+      // 본 절차 중 크래시가 있으면 묻지 않고 Fail — 확인 필요(To do)로 덮이지 않는다 (물을 수 있든 없든)
+      for (const optX of [{}, { askUnverified: false }]) {
+        asks.length = 0
+        const DC = fgDevice()
+        DC.st.screen = 'main'
+        const dcGet = DC.waitFor
+        let crashed = false
+        DC.waitFor = async sel => { if (!crashed) { crashed = true; DC.st.logs.push('E AndroidRuntime: FATAL EXCEPTION: main', 'E AndroidRuntime: Process: net.app, PID: 1') } return dcGet(sel) }
+        const rc = await mk({ A: DC }, { scenarios: SS, options: { ...o, ...optX } }).run({ items: [{ id: 'UV' }] })
+        assert.strictEqual(rc.items[0].status, 'Fail', JSON.stringify(rc.items[0]))
+        assert.ok(/^크래시: /.test(rc.items[0].reason), rc.items[0].reason)
+        assert.ok(!rc.items[0].hold)
+        assert.strictEqual(asks.length, 0, '이미 죽은 항목은 사람에게 묻지 않는다')
+        assert.ok(rc.items[0].evidence.some(e => e.endsWith('A-logcat.txt')))
+      }
+      // 본 절차의 ask 에서 확인 필요(Hold)로 답했어도 크래시가 있으면 Fail 로 덮는다 (중단 To do 는 그대로)
+      {
+        answers = [{ result: 'Hold', note: '모름' }]
+        const DH = fgDevice()
+        const dhGet = DH.waitFor
+        let crashed = false
+        DH.waitFor = async sel => { if (!crashed) { crashed = true; DH.st.logs.push('E AndroidRuntime: FATAL EXCEPTION: main', 'E AndroidRuntime: Process: net.app, PID: 1') } return dhGet(sel) }
+        const rh = await mk({ A: DH }, { scenarios: new Map([sc('HOLD_CRASH', { steps: [...OK_STEPS, { do: 'ask', message: '보입니까?' }] })]), options: o }).run({ items: [{ id: 'HOLD_CRASH' }] })
+        assert.strictEqual(rh.items[0].status, 'Fail', JSON.stringify(rh.items[0]))
+        assert.ok(/^크래시: .* \/ 확인 필요: 모름$/.test(rh.items[0].reason), rh.items[0].reason)
+        assert.ok(!rh.items[0].hold)
+      }
+
+      // ⑦ 레인: 기기마다 묻고, 한 기기라도 확인 필요면 합친 결과도 확인 필요
+      const LA = fgDevice(), LB = fgDevice()
+      const laneAsks = []
+      const lane = createLaneRunner({
+        roles: { A: { driver: LA, pkg: 'net.app', variantId: 'free' }, B: { driver: LB, pkg: 'net.app', variantId: 'free' } },
+        scenarios: SS, options: { settleMs: 0, pollMs: 10 },
+        hooks: { ask: async req => { laneAsks.push(req.lane); return req.lane === 'B' ? { result: 'Hold', note: '' } : { result: 'Pass' } } },
+      })
+      const r7 = await lane.run({ items: [{ id: 'UV' }] })
+      assert.deepStrictEqual(laneAsks.sort(), ['A', 'B'])
+      assert.strictEqual(r7.items[0].status, 'To do')
+      assert.strictEqual(r7.items[0].hold, true)
+      assert.deepStrictEqual(Object.fromEntries(Object.entries(r7.items[0].lanes).map(([k, v]) => [k, v.status])), { A: 'Pass', B: 'To do' })
+    }
+
+    // 항목 시작 전 화면이 잠들어 있으면 다시 깨운다
+    {
+      const WD = fakeDevice('A', { screens, start: 'main' })
+      const seq = [{ ok: true, awake: false, state: 'Asleep' }, { ok: true, awake: true, state: 'Awake' }]
+      WD.isAwake = async () => seq.shift() || { ok: true, awake: true, state: 'Awake' }
+      const wr = await mk({ A: WD }, { scenarios }).run({ items: [{ id: 'COUNT' }, { id: 'COUNT' }] })
+      assert.ok(wr.items[0].notes.some(n => /화면이 꺼져 있어\(Asleep\) 다시 깨웠습니다/.test(n)), wr.items[0].notes.join(' | '))
+      assert.ok(!wr.items[1].notes.some(n => /다시 깨웠습니다/.test(n)))
+      assert.strictEqual(WD.st.keys.filter(k => k === 'screenOn').length, 2, '실행 시작 때 한 번 + 잠든 항목 앞에서 한 번')
+    }
+    assert.strictEqual(isEnvFailure('기기 연결 끊김: x'), true)
+    assert.strictEqual(isEnvFailure('변수 $account.phone 의 값이 없습니다'), true)
+    assert.strictEqual(isEnvFailure('변수 $var.ch 의 값이 없습니다'), false, '저장값이 없는 것은 시나리오 문제')
+    assert.strictEqual(isEnvFailure('요소 없음: text="확인"'), false)
+
     // 크래시 판별
     assert.strictEqual(detectCrash(['I foo', 'E AndroidRuntime: FATAL EXCEPTION: main', 'E AndroidRuntime: Process: other.app, PID: 2'], 'net.app'), '', '다른 앱 크래시는 무시')
     assert.ok(detectCrash(['E ActivityManager: ANR in net.app (net.app/.Main)'], 'net.app').startsWith('ANR'))
     assert.strictEqual(describeStep({ dev: 'A', do: 'type', value: 'secret' }).includes('secret'), false, '입력 값은 표시하지 않는다')
 
-    console.log('qa-runner 자가진단 통과 — 판정·증거·teardown·다중 기기·사람 판정·중단·크래시·업데이트 테스트')
+    console.log('qa-runner 자가진단 통과 — 판정·증거·teardown·다중 기기·사람 판정·중단·크래시·통과 뒤 안정 확인·자동 미확인 기대·업데이트 테스트')
   })().catch(e => { console.error('자가진단 실패:', e); process.exit(1) })
 }

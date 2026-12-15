@@ -62,7 +62,10 @@ function parseSessionMeta(buf) {
 }
 
 // 시리얼 → 미러링 전 stay_on_while_plugged_in 값 (브리지는 미러링마다 새로 만들어지므로 모듈에 둔다)
+// QA 실행(main.js qaKeepAwake)도 같은 저장소를 쓴다 — 둘이 겹쳐도 원래 값은 처음 바꾼 쪽이 한 번만 기억한다.
 const STAY_ON_ORIGINAL = {}
+// QA 실행이 잡고 있는 시리얼. 미러링을 멈춰도 여기 있으면 되돌리지 않는다(QA 가 끝날 때 되돌린다).
+const STAY_ON_HELD = new Set()
 
 class MirrorBridge {
   constructor({ adbPath, binDir, onLog, onClipboard }) {
@@ -833,7 +836,7 @@ class MirrorBridge {
   }
 
   async _restoreAwake(serial) {
-    if (!serial || !(serial in STAY_ON_ORIGINAL)) return
+    if (!serial || !(serial in STAY_ON_ORIGINAL) || STAY_ON_HELD.has(serial)) return
     try {
       await this.adb(['-s', serial, 'shell', `settings put global stay_on_while_plugged_in ${STAY_ON_ORIGINAL[serial]}`])
       delete STAY_ON_ORIGINAL[serial]
@@ -872,6 +875,8 @@ class MirrorBridge {
 
 module.exports = MirrorBridge
 module.exports.parseSessionMeta = parseSessionMeta
+module.exports.STAY_ON_ORIGINAL = STAY_ON_ORIGINAL
+module.exports.STAY_ON_HELD = STAY_ON_HELD
 
 // ── 자가진단: node src/mirror-bridge.js ───────────────────────
 if (require.main === module) {

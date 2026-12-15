@@ -79,7 +79,20 @@ function classifyChange(prev, now) {
 
 // 실행 기록들(result.json 들) → { [itemId]: { status, reason, runId, at, jira } }
 // 같은 앱·타입만 본다. 실제로 실행된 결과(Pass/Fail/Blocked/Skipped)만 센다 — 중단·미실행(To do)은 건너뛴다.
+// 단 사람이 "확인 필요" 로 남긴 To do(hold)는 판정을 바꾸지 않고 표시(hold: true)만 얹는다 — 지난 진짜 판정
+// (Pass/Fail/Blocked)은 그대로 두어 변화 분류·지난 실패 범위·회차 결과 열이 계속 쓴다. 기본 범위는 hold 를 보고 다시 넣는다.
+// 지난 판정이 없으면 { status: 'To do', hold: true }.
+// 환경·도구 Blocked, 대상 아님이 아닌 Skipped 는 앱 판정이 아니라서, 그 앞의 판정을 decided 로 같이 둔다(회차 결과 열이 대신 쓴다).
 // 업데이트 테스트의 '업데이트 전' 단계 결과는 기존 버전의 결과라 회차 비교에 쓰지 않는다.
+function notVerdict(e) {
+  return !!e && ((e.status === 'Blocked' && (e.blockKind === 'env' || e.blockKind === 'tool')) ||
+    (e.status === 'Skipped' && !!e.skipKind && e.skipKind !== 'na'))
+}
+// 변화 분류에 쓸 지난 판정 — 환경·도구 Blocked 등 앱 판정이 아니면 그 앞의 판정(decided)을 쓴다
+function verdictStatus(e) {
+  if (!e) return undefined
+  return notVerdict(e) && e.decided ? e.decided.status : e.status
+}
 function latestResults(runs, { appId, variantId, before = Infinity } = {}) {
   const sorted = (runs || [])
     .filter(r => r && r.app?.id === appId && (!variantId || r.app?.variant === variantId))
@@ -88,8 +101,23 @@ function latestResults(runs, { appId, variantId, before = Infinity } = {}) {
   const latest = {}
   for (const run of sorted) {
     for (const it of run.items || []) {
-      if (!it || it.phase === 'before' || it.status === 'To do') continue
-      latest[it.id] = { status: it.status, reason: it.reason || '', runId: run.id, at: run.startedAt, jira: it.jira || latest[it.id]?.jira || '' }
+      if (!it || it.phase === 'before' || (it.status === 'To do' && !it.hold)) continue
+      const prior = latest[it.id]
+      if (it.status === 'To do' && it.hold) {
+        latest[it.id] = prior
+          ? { ...prior, hold: true, holdRunId: run.id, holdReason: it.reason || '' }
+          : { status: 'To do', reason: it.reason || '', runId: run.id, at: run.startedAt, jira: it.jira || '', hold: true, holdRunId: run.id, holdReason: it.reason || '' }
+        continue
+      }
+      const e = { status: it.status, reason: it.reason || '', runId: run.id, at: run.startedAt, jira: it.jira || prior?.jira || '' }
+      // 결과 종류 — 회차 시트 결과 열 복사가 환경·도구 Blocked 등을 시트에 적지 않으려고 본다 (qa-round.js)
+      if (it.blockKind) e.blockKind = it.blockKind
+      if (it.skipKind) e.skipKind = it.skipKind
+      if (notVerdict(e) && prior) {
+        const d = notVerdict(prior) || prior.status === 'To do' ? prior.decided : prior
+        if (d) { const { decided: _d, hold: _h, holdRunId: _r, holdReason: _x, ...rest } = d; e.decided = rest }
+      }
+      latest[it.id] = e
     }
   }
   return latest
@@ -126,7 +154,8 @@ function selectItems({ items, scenarios, latest = {}, scope = 'default', picked 
       case 'custom': return pickedSet.has(it.id)
       case 'failed': return prev === 'Fail' || prev === 'Blocked'
       default: {
-        if (!prev || prev === 'Fail' || prev === 'Blocked') return true
+        if (!prev || prev === 'To do' || prev === 'Fail' || prev === 'Blocked') return true
+        if (latest[it.id]?.hold) return true             // 확인 필요 — 지난 판정 위에 얹힌 표시
         if (prev === 'Skipped') return false            // iOS 전용·대상 아님 — 다시 돌려도 같다
         if (isAuto(it)) return true                  // 자동은 사람 시간이 안 드니 다시 돌린다 (회귀 확인)
         return !!keepSmoke && gradeKind(it) === 'smoke'
@@ -135,16 +164,53 @@ function selectItems({ items, scenarios, latest = {}, scope = 'default', picked 
   })
 }
 
-// 요약 숫자
+// 요약 숫자. hold = To do 중 사람이 "확인 필요" 로 남긴 것
 function summarize(items) {
-  const s = { total: 0, Pass: 0, Fail: 0, Blocked: 0, Skipped: 0, 'To do': 0, fixed: 0, regression: 0, still: 0 }
+  const s = { total: 0, Pass: 0, Fail: 0, Blocked: 0, Skipped: 0, 'To do': 0, hold: 0, fixed: 0, regression: 0, still: 0 }
   for (const it of items || []) {
     if (it.phase === 'before') continue
     s.total++
     if (s[it.status] !== undefined) s[it.status]++
+    if (it.hold) s.hold++
     if (it.change && s[it.change] !== undefined) s[it.change]++
   }
   return s
+}
+
+// Blocked·Skipped·확인 필요를 종류(blockKind/skipKind)와 사유 머리말로 묶는다 — 결과표에서
+// "환경 문제 12개는 기기 연결 끊김" 처럼 원인별로 보고, 도구(tool) 쪽은 시나리오 수정 대상으로 보낸다.
+// 종류가 없는 예전 기록은 kind ''. 반환: [{ status, kind, label, prefix, count, ids }] — 많은 순.
+const BLOCK_KIND_LABEL = { env: '환경', tool: '도구', app: '앱', pre: '사전 조건' }
+const SKIP_KIND_LABEL = { na: '대상 아님', human: '사람이 건너뜀', step: '시나리오 건너뜀' }
+
+// 사유의 머리말: 레인 표시("[역할 B 기기] Blocked — ")를 떼고 첫 ':' 앞까지 (없으면 앞 30자)
+function reasonPrefix(reason) {
+  let r = String(reason || '').split(' / ')[0].replace(/^\[역할 [A-Z] 기기\]\s*(?:\S+(?: do)?\s+—\s+)?/, '').trim()
+  const i = r.indexOf(':')
+  r = i > 0 ? r.slice(0, i) : r.slice(0, 30)
+  return r.trim() || '(사유 없음)'
+}
+
+function blockedSummary(items) {
+  const groups = new Map()
+  for (const it of items || []) {
+    if (!it || it.phase === 'before') continue
+    let status = it.status
+    let kind = ''
+    let label = ''
+    if (it.status === 'Blocked') { kind = it.blockKind || ''; label = BLOCK_KIND_LABEL[kind] || '종류 모름' }
+    else if (it.status === 'Skipped') { kind = it.skipKind || ''; label = SKIP_KIND_LABEL[kind] || '종류 모름' }
+    else if (it.status === 'To do' && it.hold) { status = 'hold'; kind = 'hold'; label = '확인 필요' }
+    else continue
+    const prefix = status === 'hold' ? '확인 필요' : reasonPrefix(it.reason)
+    const key = `${status}|${kind}|${prefix}`
+    const g = groups.get(key) || { status, kind, label, prefix, count: 0, ids: [] }
+    g.count++
+    g.ids.push(it.id)
+    groups.set(key, g)
+  }
+  const order = { Blocked: 0, hold: 1, Skipped: 2 }
+  return [...groups.values()].sort((a, b) => order[a.status] - order[b.status] || b.count - a.count || a.prefix.localeCompare(b.prefix, 'ko'))
 }
 
 // 시트에 붙여 넣기 좋은 CSV: ID, 결과, 버그 내용. 체크리스트 순서 그대로 전 항목을 쓴다 —
@@ -169,11 +235,15 @@ function toSheetCsv(checklistItems, runItems, latest = {}) {
   return '﻿' + lines.join('\r\n') + '\r\n'    // 엑셀·시트가 UTF-8 로 읽게 BOM
 }
 
-module.exports = { STATUSES, classifyChange, latestResults, selectItems, summarize, toSheetCsv, changedPlan, allTags, tagFailureSummary }
+module.exports = { STATUSES, classifyChange, latestResults, verdictStatus, selectItems, summarize, toSheetCsv, changedPlan, allTags, tagFailureSummary, blockedSummary, reasonPrefix, BLOCK_KIND_LABEL, SKIP_KIND_LABEL }
 
 // ── 자가진단 ────────────────────────────────────────────────────
 if (require.main === module) {
   const assert = require('assert')
+  assert.strictEqual(verdictStatus({ status: 'Blocked', blockKind: 'env', decided: { status: 'Fail' } }), 'Fail', '환경 Blocked 는 앞 판정으로')
+  assert.strictEqual(verdictStatus({ status: 'Blocked', blockKind: 'env' }), 'Blocked')
+  assert.strictEqual(verdictStatus({ status: 'Pass', hold: true }), 'Pass')
+  assert.strictEqual(verdictStatus(undefined), undefined)
 
   assert.strictEqual(classifyChange('Fail', 'Pass'), 'fixed')
   assert.strictEqual(classifyChange('Blocked', 'Pass'), 'fixed')
@@ -273,6 +343,80 @@ if (require.main === module) {
     { id: 'A3', status: 'To do' }, { id: 'A1', status: 'Pass', phase: 'before' },
   ])
   assert.deepStrictEqual([s.total, s.Pass, s.Fail, s['To do'], s.fixed, s.regression], [3, 1, 1, 1, 1, 1])
+
+  // 확인 필요(hold): To do 라 최근 결과로 치지 않는다 → 다음 기본 범위에 다시 든다
+  {
+    const hRuns = [
+      { id: 'h1', startedAt: '2026-11-11T01:00:00Z', app: app(), items: [{ id: 'H1', status: 'Pass' }, { id: 'H2', status: 'Pass' }] },
+      { id: 'h2', startedAt: '2026-11-12T01:00:00Z', app: app(), items: [{ id: 'H1', status: 'To do', hold: true, reason: '확인 필요: 소리 애매' }] },
+    ]
+    const hl = latestResults(hRuns, { appId: 'zerotalk', variantId: 'free' })
+    assert.deepStrictEqual([hl.H1.status, hl.H1.hold, hl.H1.runId, hl.H1.holdRunId], ['Pass', true, 'h1', 'h2'], '확인 필요는 지난 판정 위에 표시만 얹는다')
+    // 사람 판정 항목(시나리오 없음): 지난 Pass(H2)는 빠지고, 확인 필요(H1)는 다시 든다
+    assert.deepStrictEqual(selectItems({ items: [{ id: 'H1' }, { id: 'H2' }], scenarios: new Map(), latest: hl }).map(i => i.id), ['H1'])
+    assert.deepStrictEqual(selectItems({ items: [{ id: 'H1' }, { id: 'H2' }], scenarios: new Map(), latest: hl, scope: 'failed' }).map(i => i.id), [], '지난 Pass 라 지난 실패만 범위에는 들지 않는다')
+    // 지난 판정이 없으면 To do + hold
+    const only = latestResults([{ id: 'o1', startedAt: '2026-11-12T01:00:00Z', app: app(), items: [{ id: 'O1', status: 'To do', hold: true }] }], { appId: 'zerotalk', variantId: 'free' })
+    assert.deepStrictEqual([only.O1.status, only.O1.hold], ['To do', true])
+    // 리뷰 지적: Pass/Fail → 확인 필요 → Fail/Pass 가 regression/fixed·still 로 분류돼야 한다. 지난 실패 범위도 유지
+    {
+      const r3 = [
+        { id: 'k1', startedAt: '2026-11-11T01:00:00Z', app: app(), items: [{ id: 'X', status: 'Pass' }, { id: 'Y', status: 'Fail', jira: 'J-1' }] },
+        { id: 'k2', startedAt: '2026-11-12T01:00:00Z', app: app(), items: [{ id: 'X', status: 'To do', hold: true }, { id: 'Y', status: 'To do', hold: true }] },
+      ]
+      const l3 = latestResults(r3, { appId: 'zerotalk', variantId: 'free' })
+      assert.strictEqual(classifyChange(l3.X.status, 'Fail'), 'regression')
+      assert.strictEqual(classifyChange(l3.Y.status, 'Pass'), 'fixed')
+      assert.strictEqual(classifyChange(l3.Y.status, 'Fail'), 'still')
+      assert.strictEqual(l3.Y.jira, 'J-1')
+      assert.deepStrictEqual(selectItems({ items: [{ id: 'X' }, { id: 'Y' }], scenarios: new Map(), latest: l3, scope: 'failed' }).map(i => i.id), ['Y'])
+    }
+    // 환경 Blocked 는 그 앞의 판정을 decided 로 같이 둔다
+    {
+      const r4 = [
+        { id: 'e1', startedAt: '2026-11-11T01:00:00Z', app: app(), items: [{ id: 'E', status: 'Pass' }] },
+        { id: 'e2', startedAt: '2026-11-12T01:00:00Z', app: app(), items: [{ id: 'E', status: 'Blocked', blockKind: 'env' }] },
+        { id: 'e3', startedAt: '2026-11-13T01:00:00Z', app: app(), items: [{ id: 'E', status: 'Skipped', skipKind: 'human' }] },
+      ]
+      const l4 = latestResults(r4, { appId: 'zerotalk', variantId: 'free' })
+      assert.deepStrictEqual([l4.E.status, l4.E.decided?.status, l4.E.decided?.runId], ['Skipped', 'Pass', 'e1'], '연달아 판정 아님이어도 마지막 판정을 이어 둔다')
+    }
+    // 다음 실행에서 판정하면 그 결과가 최근 결과
+    hRuns.push({ id: 'h3', startedAt: '2026-11-13T01:00:00Z', app: app(), items: [{ id: 'H1', status: 'Pass' }] })
+    assert.deepStrictEqual([latestResults(hRuns, { appId: 'zerotalk', variantId: 'free' }).H1.status, latestResults(hRuns, { appId: 'zerotalk', variantId: 'free' }).H1.hold], ['Pass', undefined])
+    assert.strictEqual(summarize(hRuns[1].items).hold, 1)
+    // 결과 종류도 최근 결과에 실린다 (회차 시트 결과 열이 환경 Blocked 를 적지 않게)
+    hRuns.push({ id: 'h4', startedAt: '2026-11-14T01:00:00Z', app: app(), items: [{ id: 'H1', status: 'Blocked', blockKind: 'env' }, { id: 'H2', status: 'Skipped', skipKind: 'human' }] })
+    const kl = latestResults(hRuns, { appId: 'zerotalk', variantId: 'free' })
+    assert.deepStrictEqual([kl.H1.blockKind, kl.H2.skipKind, kl.H1.skipKind], ['env', 'human', undefined])
+  }
+
+  // Blocked·Skipped·확인 필요 묶음
+  {
+    const bs = blockedSummary([
+      { id: 'B1', status: 'Blocked', blockKind: 'env', reason: '환경 문제(기기 연결 끊김): adb: device not found' },
+      { id: 'B2', status: 'Blocked', blockKind: 'env', reason: '[역할 B 기기] Blocked — 환경 문제(기기 연결 끊김): x / [역할 A 기기] Pass' },
+      { id: 'B3', status: 'Blocked', blockKind: 'pre', reason: '사전 조건 실패: [A] tap text="확인" — 요소 없음' },
+      { id: 'B4', status: 'Blocked', reason: '기기 부족: 역할 B 에 기기가 배정되지 않았습니다' },
+      { id: 'S1', status: 'Skipped', skipKind: 'na', reason: 'iOS 전용 항목' },
+      { id: 'S2', status: 'Skipped', skipKind: 'human', reason: '사람이 건너뜀' },
+      { id: 'T1', status: 'To do', hold: true, reason: '확인 필요: 애매' },
+      { id: 'T2', status: 'To do', reason: '중단됨' },
+      { id: 'P1', status: 'Pass' }, { id: 'F1', status: 'Fail', reason: 'x' },
+      { id: 'B5', status: 'Blocked', blockKind: 'env', reason: '환경 문제(기기 연결 끊김): y', phase: 'before' },
+    ])
+    assert.deepStrictEqual(bs.map(g => [g.status, g.kind, g.prefix, g.count, g.ids.join(',')]), [
+      ['Blocked', 'env', '환경 문제(기기 연결 끊김)', 2, 'B1,B2'],
+      ['Blocked', '', '기기 부족', 1, 'B4'],
+      ['Blocked', 'pre', '사전 조건 실패', 1, 'B3'],
+      ['hold', 'hold', '확인 필요', 1, 'T1'],
+      ['Skipped', 'human', '사람이 건너뜀', 1, 'S2'],
+      ['Skipped', 'na', 'iOS 전용 항목', 1, 'S1'],
+    ])
+    assert.strictEqual(bs[1].label, '종류 모름', '예전 기록(종류 없음)')
+    assert.strictEqual(bs[0].label, '환경')
+    assert.deepStrictEqual(blockedSummary([]), [])
+  }
 
   // CSV: 체크리스트 순서, 안 돌린 항목은 지난 결과, 따옴표 처리, BOM
   const csv = toSheetCsv(

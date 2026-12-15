@@ -242,6 +242,10 @@ nav button, nav .conn-badge { -webkit-app-region:no-drag; }
 .jira-modal-body { flex:1; min-height:0; overflow-y:auto; padding-right:4px; margin-right:-4px; }
 .jira-desc { min-height:220px; resize:vertical; margin:0; line-height:1.6;
   font-family:ui-monospace,monospace; font-size:12px; }
+/* QA 등록 창의 기존 이슈 후보·재현 댓글 칸 */
+.jira-dup { border:1px solid var(--border); border-radius:6px; padding:8px 10px; margin-bottom:10px; font-size:12px; }
+.jira-dup-row { display:flex; align-items:center; gap:8px; margin-top:6px; }
+.jira-dup-sum { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 
 .modal.log-detail-modal { width:860px; max-width:94vw; display:flex; flex-direction:column; max-height:85vh; }
 .log-detail-body { flex:1; min-height:0; overflow:auto; margin:12px 0 0; padding:12px; background:#000;

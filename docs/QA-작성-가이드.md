@@ -76,7 +76,10 @@ DroidBridge 자동 QA 는 두 가지를 **항목 ID** 로 이어 붙여 돈다.
 | Fail | Fail | 기대 결과와 다름 | `steps` 실패, 실행 중 크래시(FATAL EXCEPTION)·ANR, 사람이 Fail |
 | Blocked | Blocked | 시험할 상태를 못 만듦 — 다른 문제 때문에 이 항목을 확인할 수 없음 | `pre` 실패, 역할 기기 없음, 사람이 "진행 불가" |
 | Skip | Skipped | 이 앱·이 회차에 해당 없음 | 적용 앱 아님, iOS 전용, 실행 방식 `해당 없음`, `variants` 밖, `skip` 단계, 사람이 건너뜀 |
-| To do | To do | 아직 안 함 | 안 돌린 항목, 중단된 항목 |
+| To do | To do | 아직 안 함 | 안 돌린 항목, 중단된 항목, 사람이 **확인 필요** 로 답한 항목 |
+
+- 앱 결과에는 상태와 따로 **종류**가 남는다. Blocked: `환경`(역할 기기·테스트 계정 없음, 기기 연결 끊김, APK 설치 실패) / `도구`(실행기 오류 — 시나리오를 고칠 일) / `앱`(사람이 진행 불가) / `사전 조건`(`pre` 실패). Skipped: `대상 아님` / `사람이 건너뜀` / `시나리오 건너뜀`(`skip` 단계). 결과 창 위쪽에 종류·사유별 개수가 모여 보인다.
+- **확인 필요**: 사람 판정 창에서 기대 결과 일부를 확인하지 못했을 때 고른다. 결과는 To do(사유 `확인 필요: 메모`)로 남고 [결과 열 복사]는 그 칸을 바꾸지 않으며, 다음 실행의 기본 범위에 다시 든다.
 
 - 다른 TC 양식의 낱말은 이렇게 옮긴다: `Block` → Blocked, `N/A`·해당 없음 → Skip, 미수행 → To do.
 - Fail 인지 Blocked 인지 헷갈리면: **이 항목이 확인하려는 기능이 틀렸으면 Fail**, 그 앞 단계(로그인·채널 접속 등)가 막혀 확인 자체를 못 했으면 Blocked. 막은 원인이 버그면 그 버그는 원인이 된 항목에서 Fail 로 잡는다.
@@ -131,6 +134,30 @@ DroidBridge 자동 QA 는 두 가지를 **항목 ID** 로 이어 붙여 돈다.
 | `steps` | 시험. 실패하면 **Fail** — 그 순간 스크린샷·화면 구조·logcat 을 남긴다 |
 | `teardown` | 정리. Pass·Fail·중단과 상관없이 **항상** 돈다. 다음 항목이 시작할 상태로 되돌린다 |
 | `update` | 업데이트 테스트용: `before` / `after` / `both` (보통 쓰지 않음) |
+| `exclusive` | `true` 면 기기별 동시 진행(레인)에 넣지 않고 한 번만 돈다. 단체 설정·공지처럼 **공용 데이터를 바꾸는** 1대 항목에 붙인다 (여러 기기가 동시에 바꾸면 서로 덮어쓴다) |
+| `settle` | 통과 뒤 안정 확인 시간(ms, 0~60000). `steps` 가 다 통과한 뒤 이 시간 동안 크래시·앱 이탈·오류 팝업을 지켜본다(아래). 없으면 앱 기본값(`src/qa-apps.js` 의 `settleMs`, 지금 제로톡은 0 = 끔), `0` 이면 이 항목만 끈다 |
+| `allowBackground` | `true` 면 안정 확인에서 앱이 앞 화면을 벗어나도 실패로 보지 않는다(홈·다른 앱으로 나가는 것이 기대인 항목) |
+| `unverified` | 자동으로 확인하지 못하는 기대 목록. 예: `["소리 들림", "상대 기기 수신 표시"]`. 통과하면 사람에게 묻는다(아래) |
+| `covers` | 자동 판정이 덮는 범위 메모(글자). 실행에는 쓰지 않는다 — `unverified` 와 짝으로 "무엇을 자동으로 봤나" 를 적어 둔다 |
+
+권한(`permission`)·다른 앱 위에 표시(`overlay`)·위치(`location`)를 바꾸면 실행기가 그 항목에서 처음 바꾸기 직전 상태를 읽어 두고, `teardown` 이 끝난 뒤에도 다르면 원래대로 되돌린다(결과 메모에 남는다). `teardown` 에서 직접 되돌리면 실행기는 손대지 않는다.
+
+**통과 뒤 안정 확인(`settle`)** — 외부 지침 §7.1 의 "기대 결과 직후 같은 흐름(30초 안)에서 진행을 막는 결함이면 Fail"(예: 로그인·채널 입장은 됐는데 바로 "로그아웃 후 재시도" 팝업). `steps` 가 통과하면 `settle` 동안 약 2.5초 간격으로 본다:
+
+1. 항목 구간 logcat 의 그 앱 크래시(FATAL EXCEPTION + `Process: <패키지>`)·ANR — 절차 중에 이미 난 크래시는 원래대로 "크래시" 로 남는다
+2. 쓰인 역할 기기의 앞 화면이 대상 앱을 벗어남(`topResumedActivity` — 잠금화면이 가리면 그 줄이 없어 잠금 뒤 앱(`ResumedActivity:`)으로 보므로 잠금은 이탈로 치지 않는다. 화면 판정 `activity` 는 잠금화면이면 통과하지 않는다). 확인을 시작할 때 이미 앱 밖이면(시나리오가 일부러 홈으로 나감) 그 기기는 보지 않는다. `allowBackground: true` 면 아예 안 본다
+3. 앱의 오류 팝업(`qa-apps.js` 의 `errorPopups` 셀렉터 — 제로톡: `로그아웃 후 재시도`)
+
+하나라도 보이면 **Fail** `통과 뒤 N초 안에 …`(스크린샷·화면 구조·logcat 증거). 중단 버튼은 기다림 도중에도 바로 먹는다. 기본은 꺼져 있다(항목마다 그만큼 길어진다) — 켜려면 시나리오에 `"settle": 10000` 을 붙이거나 앱 기본값 `settleMs` 를 올린다. 실기기에서 오탐·소요 시간을 본 뒤 정한다. 기대 결과가 "서버 연결 실패" 처럼 오류 문구 자체인 항목은 `errorPopups` 에 그 문구를 넣지 않는다.
+
+**자동 미확인 기대(`unverified`)** — 외부 지침 §12.4 "기대 항목 중 신호에 매핑되지 않은 것이 있으면 확인 필요". 소리 크기·귀로 듣는 것·공지 문구처럼 자동 신호가 없는 기대를 적는다. `steps`(와 안정 확인)이 **통과했을 때만**:
+
+- 사람에게 묻는다 — "자동으로 확인하지 못한 기대" 목록과 체크리스트 기대 결과를 띄우고 답(Pass / Fail / 진행 불가 / 건너뜀 / 확인 필요)을 그대로 결과로 쓴다. 레인(기기별 동시 진행)이면 기기마다 차례로 묻고, 한 기기라도 확인 필요면 합친 결과도 확인 필요다.
+- 물을 수 없으면(사람 응답 없음·무인 실행) **To do + 확인 필요** `확인 필요: 자동 미확인 — 소리 들림, …`. 시트 결과 열 복사에서는 원래 값을 그대로 둔다(빈칸 유지).
+- 묻기 전에 항목 구간 logcat 의 크래시·ANR 을 먼저 본다 — 있으면 묻지 않고 Fail(크래시). 사람 판정에서 확인 필요로 답한 항목도 끝의 크래시 확인에서 크래시가 보이면 Fail 로 바뀐다(중단 To do 만 그대로).
+- 본 절차에 `ask` 가 있으면 그 답이 판정이라 따로 다시 묻지 않는다. 기준표 실행 방식이 "조작만 자동"(사람 판정)이라 실행기가 끝에 붙이는 기대 결과 질문에는 이 목록을 덧붙인다.
+
+`unverified` 에 "소리 들림" 을 쓰기 전에 신호로 바꿀 수 있는지 먼저 본다: 수신은 `any`(화면 수신 표시 | `log rxStart`), 재생은 `log play`, 송신은 `micActive`, 저장은 `log db` + `stale`/`saveFail` absent(2-8 함정). 그래도 남는 것(소리 크기·음질·귀로 듣는 TTS 문구)만 적는다.
 
 시나리오 하나만 있는 파일이면 `{ "id": ..., ... }` 객체 하나, 여러 개면 배열이어도 된다.
 
@@ -152,12 +179,13 @@ DroidBridge 자동 QA 는 두 가지를 **항목 ID** 로 이어 붙여 돈다.
 | `tapAt` | 좌표를 누름 — 글자 없는 버튼용 | `xy: [가로, 세로]` (0~1 화면 비율) |
 | `swipe` | 쓸기 | `from: [x,y]`, `to: [x,y]` (0~1), `ms` |
 | `scrollTo` | 보일 때까지 스크롤 | `sel`, `direction`(`down`/`up`) |
-| `type` | 글자 입력 (영문·숫자만). `sel` 을 주면 그 입력란을 먼저 누름 | `value` |
-| `key` | 키 | `key`: `back` `home` `recent` `enter` `del` `volumeUp` `volumeDown` `power` … |
+| `type` | 글자 입력 (영문·숫자만). `sel` 을 주면 그 입력란을 먼저 누름. `clear: true` 면 입력 전에 칸을 비움(끝으로 이동 + 지움 × 지금 글자 수, 모르면 30) — raw `input keyevent 123 67 67 …` 대신 | `value`, `clear` |
+| `hideKeyboard` | 키보드가 떠 있을 때만 ESC 로 닫음(안 떠 있으면 아무것도 안 함). **키보드 내리기에 `key back` 을 쓰지 않는다** — 바텀시트·입력 화면까지 닫혀 입력값이 날아간다 | — |
+| `key` | 키 | `key`: `back` `home` `recent` `enter` `del` `esc` `moveEnd` `volumeUp` `volumeDown` `power` … |
 | `launch` / `stop` / `clearData` | 앱 실행(켜져 있으면 앞으로) / 강제 종료 / 데이터 삭제 | — |
 | `sleep` | 기다림 | `ms` |
 | `network` | 와이파이·데이터 끄기/켜기 (USB 연결 기기만) | `on: true/false` |
-| `permission` | 권한 주기/뺏기 | `perm`(예: `android.permission.RECORD_AUDIO`), `grant` |
+| `permission` | 권한 주기/뺏기. `grant: false` 에 `reset: true` 를 붙이면 "다시 묻지 않음" 표시까지 지워 앱이 권한 창을 다시 띄운다(revoke 만으로는 안 뜰 수 있다) | `perm`(예: `android.permission.RECORD_AUDIO`), `grant`, `reset` |
 | `overlay` | 다른 앱 위에 표시 허용/끔 | `allow` |
 | `location` | 위치(GPS) 켜기/끄기 | `on` |
 | `openNotifications` / `closeNotifications` | 알림창 열기/닫기 | — |
@@ -180,10 +208,24 @@ DroidBridge 자동 QA 는 두 가지를 **항목 ID** 로 이어 붙여 돈다.
 | `count` | 요소 개수 비교. `op`(`==` `>=` …), `value` |
 | `activity` | 맨 앞 화면(액티비티) 이름에 `contains` 가 들어감 |
 | `appRunning` / `appNotRunning` | 앱 프로세스가 살아 있음 / 없음 |
-| `audioPlaying` / `audioSilent` | 기기가 소리를 재생 중 / 아님 |
+| `audioPlaying` / `audioSilent` | 앱이 소리를 재생 중 / 아님. `usage: "VOICE_COMMUNICATION"` 을 주면 그 용도의 재생만 본다(효과음·미디어 재생 제외) |
+| `micActive` / `micIdle` | 앱이 지금 마이크로 녹음 중(=송신) / 아님. `dumpsys audio` 의 녹음 상태(지금 상태 구역 → 없으면 `rec start`/`rec update`/`rec stop` 이벤트의 그 앱 마지막 이벤트)로 본다. `timeout`(기본 5초) 동안 다시 읽는다. 녹음하지 않을 때의 출력은 실기기로 확인했다(Android 13 — 상태 구역이 비고 이벤트만, 제로톡 송신은 `rec update` 로 시작). 송신 중 상태 구역(`riid N; active? true`)도 확인했다. PTT 가 토글이면 손을 뗄 때 송신이 시작되므로 누른 **뒤에** 본다 |
+| `notification` | 지금 떠 있는 그 앱 알림(보관 기록 제외) 중 조건에 맞는 것이 있음. `channel`(앞부분 일치 — `chat_channel` 은 `chat_channel_v2` 도), `titleContains`, `textContains`, `textMatches`(정규식). `since: "item"`(항목 시작 뒤 올라온 것만) / `"step"`(이 단계 시작 뒤), 없으면 이미 떠 있던 것도 된다. `timeout` 기본 30초·최대 180000(푸시는 1분 넘게 늦기도 한다), 3초 간격으로 본다. 제로톡 채널: `chat_channel_v2`(채팅), `zerotalk_channel_v2`(ZeroTalk 알림), `zerotalk_foreground`(상주 알림 — 제목·내용 없음). 묶음 채팅 알림의 줄(`android.textLines`)도 글자 조건에 들어간다. 형식은 실기기 확인(Android 13) |
+| `noNotification` | 기다리는 동안(`timeout`, 기본 5초) 조건에 맞는 알림이 **새로** 안 뜸. `since` 가 없으면 이 단계 시작 뒤 기준. 알림 목록을 못 읽으면 통과시키지 않는다 |
+| `log` | 항목 구간 logcat 에 정규식에 맞는 줄이 `count`(기본 1)건 **이상** 나옴. `match: "<정규식>"` 또는 `event: "<이름>"`(앱 로그 이벤트 사전 — `src/qa-apps.js` 의 `logEvents`, 제로톡: `sendStart` `sendEnd` `receiveSound` `rxStart` `rxEnd` `play` `saved` `db` `stale` `saveFail` `pathNotFound` `pttTail` `ttsRequest` `googleTts`) 중 하나. 줄 전체(머리 포함)에 맞춘다. `since`: `"action"`(기본 — 직전 동작 단계가 시작된 뒤, 동작이 아직 없으면 항목 시작 뒤) / `"item"`(항목 시작 뒤) / `"step"`(이 판정이 시작된 뒤). `absent: true` 면 기다리는 동안 `count` 건 이상 나오면 **실패**(금지 패턴). 구간 logcat 이 통째로 비어 있으면(QA logcat 수집이 끊긴 경우) `absent` 도 통과가 아니라 실패 `구간 logcat 이 비어 판정할 수 없습니다`. `timeout` 기본 10초(`absent` 는 3초), 최대 180000. 앱의 `logIgnore`(제로톡: 3초마다 찍히는 `EffectSoundType.silence`, adb 의 `AndroidRuntime: >>>>>> START … uid 2000`)는 늘 뺀다. 앱 PID 로 거르지 않으므로 TTS 같은 다른 프로세스 로그도 잡힌다. **`event` 는 dev 빌드에서만 쓴다** — 배포 빌드(단체 사용자 1.0.14)는 앱 로그를 남기지 않아 `event` 는 늘 실패하고 `event` + `absent` 는 늘 통과한다(실패 사유에 안내가 붙는다). dev 빌드의 문구는 아직 확인하지 못했다 |
+| `any` | `of` 의 판정 중 하나라도 `timeout`(기본 10초) 안에 맞으면 통과. 판정마다 한 번씩 보고 다시 돈다. 넣을 수 있는 것: `visible` `activity` `appRunning` `audioPlaying` `micActive` `log`(`absent`·`since:"step"` 제외). 안쪽 판정에는 `timeout` 을 두지 않고, `dev` 가 없으면 바깥 `dev` 를 쓴다 |
+| `number` | 요소 글자에서 숫자를 뽑아 비교. `op`(`eq` `ne` `gt` `ge` `lt` `le`, 기본 `eq`)와 `value`(숫자) **또는** `var`(`save` 로 저장한 이름) + `delta`. `match` 정규식의 첫 괄호, 없으면 첫 숫자(쉼표 무시). `timeout`(기본 5초) 동안 다시 읽는다 |
 | `sameAsSnapshot` | 저장해 둔 화면 글자와 같음 (`ignore`: 무시할 정규식) |
 
 **공통 옵션:** `timeout`(ms), `optional: true`(실패해도 건너뛰고 계속 — 기기·OS 에 따라 안 나올 수 있는 권한 창 등).
+
+**조작 전후 숫자 비교** — 사용자 추가처럼 숫자가 바뀌는 항목은 조작 전에 `save` 하고 뒤에 `number` 로 본다. 사람에게 상대 기기 조작을 맡길 때도 같은 방법으로, `prompt`·`ask` 메시지에 `$var.이름`(바꾸기 전 값)을 넣어 두면 사람이 숫자를 헷갈리지 않는다.
+
+```json
+{ "dev": "A", "do": "save", "name": "users", "sel": { "textContains": "공용 사용자" } },
+…사용자 추가…
+{ "dev": "A", "expect": "number", "sel": { "textContains": "공용 사용자" }, "var": "users", "delta": 1 }
+```
 
 ### 2-4. 요소 찾기 (`sel`)
 
@@ -195,7 +237,7 @@ DroidBridge 자동 QA 는 두 가지를 **항목 ID** 로 이어 붙여 돈다.
 | `desc` / `descContains` | 접근성 설명 |
 | `class` | 위젯 종류 (`Button`, `EditText`, `CheckBox` …, 끝부분만 써도 됨) |
 | `clickable` / `enabled` / `checked` | true/false |
-| `index` | 같은 조건이 여러 개일 때 몇 번째 (0부터) |
+| `index` | 같은 조건이 여러 개일 때 몇 번째 (0부터). 음수는 뒤에서 센다 — `-1` 이 마지막. 같은 글자가 메뉴와 팝업에 함께 있으면 팝업 쪽은 보통 덤프 마지막이다(고정 좌표보다 낫다) |
 | `at: [가로, 세로]` | 요소 가운데 대신 그 안의 비율 위치를 누름. -10~10 이라 요소 **바깥**도 됨 (글자 옆 아이콘) |
 | `anyWindow: true` | 다른 앱 위에 뜬 창(플로팅 버튼)까지 찾음 |
 | `xy: [가로, 세로]` | 찾지 않고 화면 비율 위치 (`tapAt` 과 같음) |
@@ -266,11 +308,24 @@ DroidBridge 자동 QA 는 두 가지를 **항목 ID** 로 이어 붙여 돈다.
 - 대화 입력은 엔터 키(`{ "do": "key", "key": "enter" }`)가 보내기다.
 - PTT 는 토글: 누르면 송신, 다시 누르면 멈춤. 송신 중 화면은 `숫자⏎남은시간`, 수신 중은 `🔒⏎…⏎남은시간`.
 - 글자 없는 버튼(플로팅 마이크·톱니)은 옆 글자를 찾고 `at` 으로 바깥을 누르거나 `tapAt` 비율 좌표를 쓴다. 좌표는 기기 해상도가 바뀌면 어긋날 수 있다.
-- 누르지 말아야 할 실제 발송 버튼: 긴급알림, 관리자 1:1, 전체무전, 호출, 1:1 문의 등록, 인증번호 발송, 로그아웃(다른 항목 계정이 풀림). 이런 항목은 `prompt`/`ask` 로 사람에게 맡긴다.
+- 누르지 말아야 할 실제 발송 버튼: 긴급알림, 관리자 1:1, 전체무전, 호출, 1:1 문의 등록, 인증번호 발송, 로그아웃(다른 항목 계정이 풀림), 회원 탈퇴. 이런 항목은 `prompt`/`ask` 로 사람에게 맡긴다. 목록은 `src/qa-xml.js` 의 `FORBIDDEN_LABEL` 한 곳이고, **`tap`/`longPress` 셀렉터 글자가 여기 걸리면 시나리오 검증 오류**다(`textMatches` 는 `\s*` 등을 띄어쓰기로 보고 판단). 실행 중에도 드라이버가 실제로 누를 요소(`at` 이면 그 위치의 요소)의 짧은 글자(줄마다 20자 이하)를 다시 보고 거부한다. "1:1 문의 내역"(목록 보기)은 누를 수 있다.
+
+**자주 빠지는 함정**
+
+- **키보드는 `hideKeyboard` 로 내린다.** `key back` 은 키보드가 없을 때 화면·바텀시트를 닫는다(아이디 로그인 화면이 닫혀 전화번호 로그인으로 돌아간 적이 있다).
+- **소리 판정 오탐**: 앱이 약 3초마다 무음 효과음(`[EffectSound] EffectSoundType.silence`)을 재생해 `audioPlaying` 이 늘 참일 수 있고, TTS 는 다른 프로세스가 재생해 앱 기준으로 안 잡힐 수 있다. 수신 판정은 `usage` 로 좁히고 화면의 수신 표시와 함께 보거나, 무음 효과음을 늘 빼는 `log`(`event: "play"`·`"receiveSound"`, TTS 는 `"ttsRequest"`)로 본다.
+- **"소리 없음" 하나만으로 판정하지 않는다.** `audioSilent` 로 "수신 안 됨" Fail 을 내지 말고 `any`(화면 수신 표시 | `log rxStart`)가 **둘 다** 아닐 때만 Fail 로 둔다 — 소리 신호 0 으로 Fail 했다가 앱 로그로 수신을 확인해 정정한 사례가 있다. 송신이 멈췄는지는 소리가 아니라 `micIdle` 로 본다. 귀로만 알 수 있는 것은 `unverified` 로 사람에게 넘긴다(2-2).
+- **알림은 "이번 알림" 인지 `since` 로 가린다.** 같은 채널의 지난 알림이 남아 있으면 `since` 없는 `notification` 은 바로 통과한다. 조작으로 오는 알림은 `since: "item"` 을 쓴다 — 기준은 항목 시작 때 기기 시계(`date`)와 그때 떠 있던 알림이다(올린 시각을 못 읽으면 그때 없던 알림만 새 것으로 본다). `since: "step"` 은 그 판정 단계가 시작된 때라 조작 직후 이미 와 버린 알림은 못 잡는다.
+- **수신 확인 = 재생 감지 또는 수신 로그.** 소리 신호(`audioPlaying`)는 0 이어도 실제로는 수신된 경우가 있다(지침 JBA_004 정정 사례). 수신은 `{ "dev": "B", "expect": "any", "timeout": 15000, "of": [ { "expect": "visible", "sel": { "textContains": "$var.nick" } }, { "expect": "log", "event": "rxStart" } ] }` 처럼 화면 표시와 로그를 묶고, 저장까지 보는 항목은 그 뒤 `{ "expect": "log", "event": "db", "since": "item" }` + `{ "expect": "log", "event": "stale", "absent": true, "since": "item" }` + `saveFail` 도 `absent` 로 둔다("수신은 됨, 저장만 실패" 를 가른다).
+- **로그 판정 `since` 는 기본(`action`)이면 된다.** 조작으로 찍히는 줄은 `tap` 직후 판정이 시작되기 전에 이미 들어와 있을 수 있어 `since: "step"` 이면 못 잡는다. `sleep`·`save`·`snapshot`·`random`·`hideKeyboard` 는 "직전 동작" 을 바꾸지 않으므로 `tap` → `sleep` → `log` 도 `tap` 뒤부터 본다. `prompt` 는 동작으로 친다(사람이 그 사이 조작한 것이 구간에 든다).
+- **송신 확인은 화면 "송신중" 과 `micActive` 를 같이 본다.** 토글 PTT 는 송신이 다음 탭까지 이어지므로 정리 뒤 `micIdle` 로 송신이 끝났는지 확인하면 다음 항목 오염(80분 송신 사례)을 막는다.
+- **토글 PTT 모드에서 길게 누르기(`longPress`)를 하면 손을 뗄 때 송신이 시작돼 다음 탭까지 계속된다.** 길게 누르는 시나리오는 PTT 모드가 홀드인지 먼저 확인하고, teardown 의 `정리` 가 송신을 멈추는지 본다.
+- **`sleep` 대신 그 다음 단계의 `timeout`.** 고정 대기는 "그보다 빨리 확인하면 안 되는" 최소값일 때만 쓴다. 참고 대기(실측): 팝업 1~1.5초, 채널 입장 약 4초, 콜드 스타트 8~14초, 로그아웃 뒤 로그인 화면 수 초 — 이 값을 `visible` 의 `timeout` 으로 넉넉히 준다. 앱 완전 종료 확인(`appNotRunning`)은 30초 이상.
+- **서버에서 바꾼 권한·설정이 앱에 반영됐는지는 `강제 정리`(앱 재시작) 뒤에 확인한다.**
 
 ### 2-9. 예외·인터럽트 상황 만들기
 
-1-5 의 예외 항목을 시나리오로 옮길 때 쓰는 단계다. **바꾼 상태는 teardown 에서 되돌린다**(네트워크만 실행기가 대신 켜 준다).
+1-5 의 예외 항목을 시나리오로 옮길 때 쓰는 단계다. **바꾼 상태는 teardown 에서 되돌린다.** 전용 단계(`network`·`permission`·`overlay`·`location`)로 바꾼 것은 teardown 이 안 되돌려도 실행기가 원래 값으로 되돌리고 결과 메모에 남긴다. `adb` 단계로 직접 바꾼 상태는 실행기가 모른다 — 전용 단계가 있으면 그것을 쓴다.
 
 | 상황 | 단계 | 되돌리기 |
 |---|---|---|
@@ -279,7 +334,7 @@ DroidBridge 자동 QA 는 두 가지를 **항목 ID** 로 이어 붙여 돈다.
 | 비행기 모드 | 전용 단계가 아직 없다 (명령이 Android 11 이상에서만 돼 미뤄 둠, docs/TODO.md 5-3). 네트워크 끊김이 목적이면 `network` | — |
 | 백그라운드 | `{ "do": "key", "key": "home" }` | `launch` (켜져 있으면 앞으로만 가져온다) |
 | 잠금 화면·화면 꺼짐 | `screenOff` | `screenOn` 뒤 `{ "do": "adb", "cmd": "wm dismiss-keyguard" }`. 보안 잠금(PIN 등)은 걷히지 않으니 테스트 기기는 잠금 방식을 "없음"으로 둔다 |
-| 권한 거부 | `{ "do": "permission", "perm": "RECORD_AUDIO", "grant": false }` — Android 는 권한을 뺏으면 앱을 끈다. 다음 단계는 `launch` 부터 | `"grant": true` |
+| 권한 거부 | `{ "do": "permission", "perm": "RECORD_AUDIO", "grant": false }` — Android 는 권한을 뺏으면 앱을 끈다. 다음 단계는 `launch` 부터. 권한 창이 다시 떠야 하면 `"reset": true` | `"grant": true` (안 해도 실행기가 원래 상태로) |
 | 다른 앱 위에 표시 끔 | `{ "do": "overlay", "allow": false }` | `"allow": true` |
 | 위치 끔 | `{ "do": "location", "on": false }` | `"on": true` |
 | 알림창에서 확인 | `openNotifications` → `visible` | `closeNotifications` |
@@ -288,7 +343,7 @@ DroidBridge 자동 QA 는 두 가지를 **항목 ID** 로 이어 붙여 돈다.
 | 전화 수신 | 전용 단계가 아직 없다 (유심 있는 기기에서 거는 방식은 docs/TODO.md 5-3). 지금은 `prompt` 로 "A 폰에 전화를 걸어 주세요" | `prompt` 로 끊기 요청 |
 | 블루투스 기기 연결 | 자동으로 못 만든다. `prompt` 로 연결을 맡기고 판정은 `ask` | `prompt` |
 
-- `network`·`permission`·`overlay`·`location` 은 **아직 실기기에서 확인한 기록이 없다**(docs/TODO.md 5-3). 처음 쓰는 시나리오는 실행 범위 직접 선택으로 그 항목만 돌려 확인한다.
+- `network`·`permission`(`reset` 포함)·`overlay`·`location`, 그리고 실행기의 상태 되돌리기·`hideKeyboard`·`type` `clear` 는 **아직 실기기에서 확인한 기록이 없다**(docs/TODO.md 5-3·5-5). 처음 쓰는 시나리오는 실행 범위 직접 선택으로 그 항목만 돌려 확인한다.
 - `adb` 단계의 `cmd` 에도 변수가 들어간다 (`"cmd": "dumpsys deviceidle whitelist +$pkg"`).
 
 ---
@@ -330,7 +385,22 @@ DroidBridge 자동 QA 는 두 가지를 **항목 ID** 로 이어 붙여 돈다.
 ### 쓸 때 지킬 것
 
 1. **`pre` 는 "시험할 상태 만들기"까지만.** 시험 대상 조작은 `steps` 에 — `pre` 에서 실패하면 Fail 이 아니라 Blocked 로 남는다.
-2. **고정 대기(`sleep`) 대신 `visible`/`disappears` 로 기다린다.** 화면이 빨리 바뀌면 바로 넘어가고, 늦으면 제한 시간까지 기다린다.
-3. **teardown 은 다음 항목이 시작할 수 있는 상태로.** 끈 네트워크·권한·설정은 되돌린다(네트워크는 안 켜도 실행기가 켜 주지만 기록에 남는다).
-4. **기기 1대 항목(`roles: ["A"]`)은 연결된 같은 앱 타입 기기 모두에서 동시에 돈다.** 다른 기기와 같은 계정·채널을 건드리는 항목이면 결과가 섞일 수 있으니 `roles` 와 계정 배정을 확인한다.
+2. **고정 대기(`sleep`) 대신 `visible`/`disappears` 로 기다린다.** 화면이 빨리 바뀌면 바로 넘어가고, 늦으면 제한 시간까지 기다린다(참고 대기는 2-8 함정).
+3. **teardown 은 다음 항목이 시작할 수 있는 상태로.** 끈 네트워크·권한·설정은 되돌린다(전용 단계로 바꾼 것은 안 되돌려도 실행기가 되돌리지만 기록에 남는다).
+4. **기기 1대 항목(`roles: ["A"]`)은 연결된 같은 앱 타입 기기 모두에서 동시에 돈다.** 다른 기기와 같은 계정·채널을 건드리는 항목이면 결과가 섞일 수 있으니 `roles` 와 계정 배정을 확인한다. 단체 설정·공지처럼 서버 공용 데이터를 바꾸면 `"exclusive": true` 로 한 번만 돌리고, 되돌린 뒤 다시 열어 원래 값으로 돌아갔는지 확인한다.
 5. 계정·전화번호·서버 주소 같은 값을 파일에 적지 않는다 — `$account.*`, `save` + `$var.*` 를 쓴다.
+6. 실제 발송·계정이 풀리는 버튼은 누르지 않는다 — 검증 오류가 난다(2-8).
+
+### 탐색 점검 — 판정 넓히기
+
+기준표 기대 결과만 보면 놓치는 것이 있다. 시나리오를 쓸 때 아래 중 그 항목에 맞는 것을 `expect` 로 한두 개 더 붙인다. 기준표에 없는 문제를 찾으면 그 항목을 Fail 로 하지 않고 **별도 버그 후보**로 보고한다([QA-버그-Jira-규칙.md](QA-버그-Jira-규칙.md) 6절).
+
+| 볼 것 | 예 |
+|---|---|
+| 재시작 뒤에도 남는가 | 설정·목록을 바꾼 뒤 `강제 정리` → 다시 열어 값 확인 |
+| 상대 쪽에도 반영되는가 | 삭제·추가 뒤 A·B 양쪽 목록 |
+| 뒤로가기·취소 | 입력 중 [뒤로], 확인 창에서 [취소] 뒤 상태가 그대로인지 |
+| 연타 | 같은 버튼 빠르게 두 번 — 창이 두 개 뜨거나 두 번 저장되지 않는지 |
+| 정렬·검색 | 정렬을 두 번 바꿔 원래대로 오는지, 검색은 일부 글자·없는 글자·빈칸 |
+| 입력 경계 | 빈값, 최대 길이, 공백만, 숫자만 — 안내 문구가 나오는지 |
+| 비정상 종료 뒤 | 송신 중·입력 중 앱 종료 후 다시 열었을 때 상태 |
