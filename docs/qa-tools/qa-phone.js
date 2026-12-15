@@ -20,9 +20,12 @@ const fs = require('fs')
 const path = require('path')
 const { execFileSync } = require('child_process')
 const { createDriver } = require('../../src/qa-driver')
+const { FORBIDDEN_LABEL } = require('../../src/qa-xml')
 
 // 눌러서는 안 되는 버튼. 실제 문자·알림이 나가거나 계정이 풀린다 — 이런 단계는 시나리오에서 prompt 로 사람에게 맡긴다.
-const FORBIDDEN = /긴급\s*알림|전체\s*무전|호출|관리자\s*1:1|1:1\s*문의|문의\s*등록|인증\s*번호|인증번호\s*(전송|발송|받기)|로그아웃|회원\s*탈퇴/
+// 목록은 src/qa-xml.js 의 FORBIDDEN_LABEL 한 곳이다(시나리오 검증·실행기 드라이버도 같은 목록을 쓴다).
+// 여기서는 글자 길이와 상관없이 더 엄하게 본다 — 사람이 손으로 누르는 도구라서.
+const FORBIDDEN = FORBIDDEN_LABEL
 
 function findAdb() {
   if (process.env.ADB && fs.existsSync(process.env.ADB)) return process.env.ADB

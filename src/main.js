@@ -892,13 +892,18 @@ ipcMain.handle('jira:boards', (_, projectKey) => jira.listBoards(loadJiraCfg(), 
 
 ipcMain.handle('jira:sprints', (_, boardId) => jira.listSprints(loadJiraCfg(), boardId))
 
-ipcMain.handle('jira:create', async (_, issue) => {
+ipcMain.handle('jira:create', async (_, issue0) => {
   const cfg = loadJiraCfg()
+  // 등록 관례: 제목·본문에 가운뎃점(U+00B7)을 쓰지 않는다 — '/' 로 바꿔 보내고 몇 개 바꿨는지 알려 준다
+  const sumFix = jira.replaceMiddleDots(issue0.summary)
+  const descFix = jira.replaceMiddleDots(issue0.description)
+  const issue = { ...issue0, summary: sumFix.text, description: descFix.text }
   // 등록 팝업에서 고른 추가 필드를 Jira 모양으로 바꿔 같이 보낸다
   const extra = jira.buildExtraFields(issue.fieldDefs, issue.fieldValues)
   if (issue.assigneeId) extra.assignee = { accountId: issue.assigneeId }
   const r = await jira.createIssue(cfg, { ...issue, project: issue.project || cfg.project, extra })
   if (!r.ok) return r
+  if (sumFix.count + descFix.count) r.middleDots = sumFix.count + descFix.count
 
   // 올린 첨부 이름 — 마지막에 본문에 그림·영상·링크로 붙인다 (attachmentMarkup)
   const attached = []
@@ -969,7 +974,56 @@ ipcMain.handle('jira:create', async (_, issue) => {
       else sprintWarn(`스프린트 '${target.sprint.name}' 추가 실패: ${a.message}`)
     }
   }
+
+  // 등록 후 한 번 다시 읽어 첨부 개수·레이블이 보낸 대로인지 본다 (다르면 경고만 — 이슈는 이미 있다)
+  try {
+    const expLabels = [...(Array.isArray(issue.labels) ? issue.labels : []), ...(Array.isArray(extra.labels) ? extra.labels : [])]
+    const g = await jira.getIssue(cfg, r.key, ['attachment', 'labels'])
+    if (g.ok) {
+      for (const w of jira.verifyCreated({ attachments: attached.length, labels: expLabels }, g.fields)) sprintWarn(w)
+    } else sprintWarn('등록 확인 조회 실패: ' + g.message)
+  } catch (e) { sprintWarn('등록 확인 조회 실패: ' + e.message) }
   return r
+})
+
+// QA 등록 창의 중복 후보 — 회차 메모의 이슈 키 + 프로젝트의 열린 이슈 중 항목 ID 가 들어간 것.
+// { jql } 을 주면 그 JQL 로 그대로 검색한다(읽기만).
+ipcMain.handle('jira:search', async (_, opts = {}) => {
+  try {
+    const cfg = loadJiraCfg()
+    if (opts.jql) return await jira.searchIssues(cfg, String(opts.jql), opts.fields, opts.maxResults)
+    return await jira.findQaCandidates(cfg, { project: opts.project || cfg.project, itemId: opts.itemId, keys: opts.keys })
+  } catch (e) { return { ok: false, message: String(e?.message || e) } }
+})
+
+// 기존 이슈에 재현 댓글. 사람이 초안을 고쳐 [보내기]를 눌렀을 때만 온다.
+// 증거 첨부는 선택 — 실행 기록 폴더 안의 파일만 받고, 올린 이름을 댓글 끝에 [^이름] 으로 붙인다.
+ipcMain.handle('jira:comment', async (_, opts = {}) => {
+  try {
+    const cfg = loadJiraCfg()
+    const key = String(opts.key || '')
+    if (!jira.isIssueKey(key)) return { ok: false, message: `이슈 키가 올바르지 않습니다: ${key}` }
+    let body = String(opts.body || '').trim()
+    if (!body) return { ok: false, message: '댓글 내용이 비어 있습니다' }
+    const warn = []
+    const names = []
+    if (opts.qaRunId && Array.isArray(opts.qaEvidence)) {
+      for (const rel of opts.qaEvidence.slice(0, 10)) {
+        const p = qaEvidencePath(opts.qaRunId, rel)
+        if (!p) continue
+        try {
+          const a = await jira.attachFile(cfg, key, jira.safeAttachName(`${opts.qaItemId || 'qa'}_${path.basename(p)}`), fs.readFileSync(p))
+          if (a.ok) names.push(a.filename)
+          else warn.push(`증거 첨부 실패(${path.basename(p)}): ${a.message}`)
+        } catch (e) { warn.push(`증거 파일을 읽지 못했습니다: ${e.message}`) }
+      }
+    }
+    if (names.length) body += '\n\n' + names.map(n => `* [^${n}]`).join('\n')
+    const r = await jira.addComment(cfg, key, body)
+    if (r.ok && warn.length) r.warn = warn.join(' / ')
+    if (!r.ok && names.length) r.message += ` (첨부 ${names.length}개는 이미 이슈에 올라갔습니다)`
+    return r
+  } catch (e) { return { ok: false, message: String(e?.message || e) } }
 })
 
 // 외부 브라우저로 여는 주소는 Atlassian 것만 허용한다 (이슈 링크 + 토큰 발급 페이지)
@@ -1492,7 +1546,8 @@ function loadQaRound(appId) {
 
 ipcMain.handle('qa:round', (_, appId) => ({ ok: true, round: loadQaRound(appId) }))
 
-ipcMain.handle('qa:round-import', async (_, { appId, resultCol, memoCol } = {}) => {
+// gradeCol/gradeValue: 등급 열로 거르기(선택 — CSV 는 시트 필터로 숨긴 줄도 담는다), onlyEmpty: 결과 칸이 비었거나 To do 인 줄만
+ipcMain.handle('qa:round-import', async (_, { appId, resultCol, memoCol, gradeCol, gradeValue, onlyEmpty } = {}) => {
   try {
     if (!safeId(appId) || !qaApps.findApp(appId)) return { ok: false, message: '등록되지 않은 앱입니다' }
     const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
@@ -1502,13 +1557,17 @@ ipcMain.handle('qa:round-import', async (_, { appId, resultCol, memoCol } = {}) 
     })
     if (canceled || !filePaths?.length) return { ok: false, canceled: true }
     const file = filePaths[0]
-    const parsed = qaRound.parseRound(fs.readFileSync(file, 'utf8'), { resultCol: resultCol || 'O', memoCol: memoCol ?? 'P' })
+    const parsed = qaRound.parseRound(fs.readFileSync(file, 'utf8'), {
+      resultCol: resultCol || 'O', memoCol: memoCol ?? 'P',
+      gradeCol: String(gradeCol || '').trim(), gradeValue: String(gradeValue || ''), onlyEmpty: !!onlyEmpty,
+    })
     if (!parsed.ok) return parsed
     const data = { appId, name: path.basename(file, path.extname(file)), file, importedAt: new Date().toISOString(), ...parsed }
     fs.mkdirSync(QA_ROUNDS, { recursive: true })
     fs.writeFileSync(qaRoundFile(appId), JSON.stringify(data, null, 2))
-    logMirror(`[QA] 회차 시트 가져옴: ${path.basename(file)} — ${parsed.rows.length}개 항목, 이번 범위 ${qaRound.roundTargets(parsed).length}개`)
-    return { ok: true, round: data, targets: qaRound.roundTargets(parsed) }
+    logMirror(`[QA] 회차 시트 가져옴: ${path.basename(file)} — ${parsed.rows.length}개 항목, 이번 범위 ${parsed.targets.length}개`
+      + `${parsed.gradeCol ? ` (등급 ${parsed.gradeCol}열 ${parsed.gradeValue || '값 있음'})` : ''}${parsed.onlyEmpty ? ' (빈 칸·To do 만)' : ''}`)
+    return { ok: true, round: data, targets: parsed.targets }
   } catch (e) { return { ok: false, message: `회차 시트를 읽지 못했습니다: ${e?.message || e}` } }
 })
 
@@ -1524,7 +1583,7 @@ ipcMain.handle('qa:round-column', (_, appId) => {
   const since = new Date(round.importedAt).getTime()
   const runs = loadQaRuns().filter(r => new Date(r.startedAt).getTime() >= since)
   const latest = qaResults.latestResults(runs, { appId })
-  return { ok: true, ...qaRound.roundColumn(round, latest), runs: runs.length, resultCol: round.resultCol, header: round.header }
+  return { ok: true, ...qaRound.roundColumn(round, latest), runs: runs.length, resultCol: round.resultCol, header: round.header, importedAt: round.importedAt }
 })
 
 // ── 시나리오 ──
@@ -1541,7 +1600,9 @@ function loadQaScenarios(appId) {
       }
     }
   }
-  const col = qaScenario.collectScenarios(files.filter(f => f.data))
+  // 앱이 목록에 있으면 로그 이벤트 이름(event)을 미리 확인한다 — 모르는 앱이면 실행 때 확인
+  const app = qaApps.findApp(appId)
+  const col = qaScenario.collectScenarios(files.filter(f => f.data), app ? { logEvents: qaApps.logEventNames(appId) } : {})
   for (const f of files) if (f.error) col.errors.unshift(`${f.name}: ${f.error}`)
   return col
 }
@@ -1625,7 +1686,9 @@ ipcMain.handle('qa:run-detail', (_, runId) => {
     // 실패가 몰린 기능(태그) — 지금 체크리스트의 태그로 묶는다
     const checklist = run.app?.id ? loadQaChecklist(run.app.id) : null
     const tagFailures = checklist ? qaResults.tagFailureSummary(run.items, checklist.items) : []
-    return { ok: true, run, tagFailures }
+    // Blocked·Skipped·확인 필요를 종류(환경·도구·앱·사전 조건 …)와 사유로 묶은 것
+    const blockedSummary = qaResults.blockedSummary(run.items || [])
+    return { ok: true, run, tagFailures, blockedSummary }
   } catch (e) {
     return { ok: false, message: `실행 기록을 읽지 못했습니다: ${e.message}` }
   }
@@ -1647,15 +1710,20 @@ ipcMain.handle('qa:evidence-open', async (_, { runId, file } = {}) => {
 })
 
 // 실패 항목으로 Jira 티켓을 만들면 그 키를 기록에 남긴다 — 다음 회차에서 "수정 확인/재발" 을 이어 본다
-ipcMain.handle('qa:link-jira', (_, { runId, itemId, phase = '', key } = {}) => {
+// extra: 판정과 별개인 버그(Pass 항목에서 따로 등록 등) — 판정용 키(it.jira)는 두고 jiraExtra 배열에 더한다.
+// 이미 다른 키가 연결된 항목에 또 연결해도 jiraExtra 로 간다(덮어쓰지 않는다). 항목 상태는 바꾸지 않는다.
+ipcMain.handle('qa:link-jira', (_, { runId, itemId, phase = '', key, extra = false } = {}) => {
   try {
     const dir = qaRunDir(runId)
     if (!dir || !key) return { ok: false, message: '잘못된 요청입니다' }
+    if (!jira.isIssueKey(key)) return { ok: false, message: `이슈 키가 올바르지 않습니다: ${key}` }
     const file = path.join(dir, 'result.json')
     const run = JSON.parse(fs.readFileSync(file, 'utf8'))
     const it = run.items.find(i => i.id === itemId && (i.phase || '') === phase)
     if (!it) return { ok: false, message: '항목을 찾지 못했습니다' }
-    it.jira = String(key)
+    if (it.jira === key || (it.jiraExtra || []).includes(key)) return { ok: true, already: true }
+    if (extra || it.jira) it.jiraExtra = [...(it.jiraExtra || []), String(key)]
+    else it.jira = String(key)
     fs.writeFileSync(file, JSON.stringify(run, null, 2))
     return { ok: true }
   } catch (e) { return { ok: false, message: String(e?.message || e) } }
@@ -1738,6 +1806,63 @@ function startQaLogcat(serial) {
 
 let qaActive = null      // { runner, runId, pendingAsk: Map, logcats }
 
+// QA 실행 동안 역할 기기가 꺼짐 시간으로 잠들지 않게 stay_on_while_plugged_in=7 (USB·충전 중 화면 유지).
+// 원래 값은 미러링 브리지와 같은 저장소(STAY_ON_ORIGINAL)에 — 이미 미러링이 바꿔 뒀으면 그 원래 값을 그대로 쓴다.
+// STAY_ON_HELD 에 넣어 두면 실행 중에 미러링을 멈춰도 브리지가 되돌리지 않는다.
+async function qaKeepAwake(serials) {
+  for (const serial of serials) {
+    try {
+      const r = await getQaDriver(serial).shell('settings get global stay_on_while_plugged_in')
+      const cur = String(r.out || '').trim()
+      if (!r.ok || !/^\d+$/.test(cur)) { logMirror(`[QA] ${serial} 화면 켜짐 유지 값을 읽지 못해 그대로 둡니다: ${r.message || cur}`); continue }
+      if (!(serial in MirrorBridge.STAY_ON_ORIGINAL)) MirrorBridge.STAY_ON_ORIGINAL[serial] = cur
+      MirrorBridge.STAY_ON_HELD.add(serial)
+      if (cur !== '7') {
+        const w = await getQaDriver(serial).shell('settings put global stay_on_while_plugged_in 7')
+        if (!w.ok) logMirror(`[QA] ${serial} 화면 켜짐 유지 설정 실패(계속 진행): ${w.message}`)
+      }
+    } catch (e) { logMirror(`[QA] ${serial} 화면 켜짐 유지 설정 실패(계속 진행): ${e.message}`) }
+  }
+}
+
+// 실행이 끝나면(중단·오류 포함) 되돌린다. 그 기기를 지금 미러링 중이면 미러링이 멈출 때 브리지가 되돌리므로 그대로 둔다.
+async function qaReleaseAwake(serials) {
+  for (const serial of serials) {
+    if (!MirrorBridge.STAY_ON_HELD.delete(serial)) continue
+    if (mirrors.get(serial)?.running) continue
+    if (!(serial in MirrorBridge.STAY_ON_ORIGINAL)) continue
+    try {
+      const r = await getQaDriver(serial).shell(`settings put global stay_on_while_plugged_in ${MirrorBridge.STAY_ON_ORIGINAL[serial]}`)
+      if (r.ok) delete MirrorBridge.STAY_ON_ORIGINAL[serial]
+      else logMirror(`[QA] ${serial} 화면 켜짐 유지 되돌리기 실패: ${r.message}`)
+    } catch (e) { logMirror(`[QA] ${serial} 화면 켜짐 유지 되돌리기 실패: ${e.message}`) }
+  }
+}
+
+// 역할 기기마다 설치된 버전을 읽어, 같은 앱(패키지)인데 버전이 다르거나 설치돼 있지 않으면 경고 문구를 만든다.
+// 실행을 막지는 않는다(일부러 다른 버전을 섞는 경우가 있다). 반환: { info: { 역할: qaInstalledInfo }, warnings }
+// skip: 비교에서 뺄 역할 — 업데이트 테스트의 역할 A 는 실행 중에 기존 버전을 새로 설치하므로 지금 버전이 의미 없다
+async function qaRoleVersions(roles, skip = []) {
+  const entries = await Promise.all(Object.entries(roles).map(async ([role, r]) =>
+    [role, await qaInstalledInfo(r.serial, r.pkg).catch(() => ({ installed: null }))]))
+  const info = Object.fromEntries(entries)
+  const warnings = []
+  const byPkg = new Map()
+  for (const [role, r] of Object.entries(roles)) {
+    if (skip.includes(role)) continue
+    const ins = info[role]?.installed
+    if (!ins) { warnings.push(`역할 ${role} 기기에 ${r.pkg} 가 설치돼 있지 않거나 버전을 읽지 못했습니다`); continue }
+    if (!byPkg.has(r.pkg)) byPkg.set(r.pkg, [])
+    byPkg.get(r.pkg).push([role, ins])
+  }
+  for (const [pkg, list] of byPkg) {
+    if (new Set(list.map(([, i]) => i.versionCode)).size > 1) {
+      warnings.push(`역할마다 ${pkg} 버전이 다릅니다: ${list.map(([role, i]) => `${role} v${i.versionName} (${i.versionCode})`).join(' · ')}`)
+    }
+  }
+  return { info, warnings }
+}
+
 function qaSend(channel, payload) {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload)
 }
@@ -1764,6 +1889,13 @@ ipcMain.handle('qa:run', async (_, opts = {}) => {
     if (!dutVariant) return { ok: false, message: '역할 A 의 앱 타입을 선택해 주세요' }
     const serials = Object.values(roleCfg).map(r => r?.serial).filter(Boolean)
     if (new Set(serials).size !== serials.length) return { ok: false, message: '한 기기를 두 역할에 배정할 수 없습니다' }
+    // 같은 계정으로 두 기기에 로그인하면 한쪽이 로그아웃되거나 송수신 판정이 꼬인다
+    const accRoles = new Map()
+    for (const [role, rc] of Object.entries(roleCfg)) {
+      if (!rc?.serial || !rc.accountKey) continue
+      if (accRoles.has(rc.accountKey)) return { ok: false, message: `같은 테스트 계정을 역할 ${accRoles.get(rc.accountKey)}·${role} 에 배정할 수 없습니다 — 역할마다 다른 계정을 골라 주세요` }
+      accRoles.set(rc.accountKey, role)
+    }
 
     const sel = qaSelection({ appId: app0.id, variantId: dutVariant.id, scope: opts.scope, picked: opts.picked, keepSmoke: !!opts.keepSmoke, changedTags: opts.changedTags, related: opts.related })
     if (!sel.ok) return sel
@@ -1782,7 +1914,9 @@ ipcMain.handle('qa:run', async (_, opts = {}) => {
       const variant = qaApps.findVariant(app0.id, rc.variantId) || dutVariant
       const account = rc.accountKey ? qaAccountForRun(rc.accountKey) : null
       if (rc.accountKey && !account) return { ok: false, message: `역할 ${role} 의 테스트 계정을 찾지 못했습니다` }
-      roles[role] = { driver: getQaDriver(rc.serial), pkg: variant.pkg, variantId: variant.id, account, serial: rc.serial }
+      // log: 앱 로그 판정(expect:'log')의 이벤트 사전·제외 줄 — qa-apps.js logEvents/logIgnore
+      // stable: 통과 뒤 안정 확인(settleMs·errorPopups) — qa-apps.js. 시나리오 settle 이 덮는다
+      roles[role] = { driver: getQaDriver(rc.serial), pkg: variant.pkg, variantId: variant.id, account, serial: rc.serial, log: qaApps.logRulesFor(app0.id, variant.id), stable: qaApps.stableRulesFor(app0.id, variant.id) }
     }
     for (const [role, r] of Object.entries(roles)) logcats[role] = startQaLogcat(r.serial)
 
@@ -1790,7 +1924,9 @@ ipcMain.handle('qa:run', async (_, opts = {}) => {
     const runDir = qaRunDir(runId)
     fs.mkdirSync(runDir, { recursive: true })
     const startedAt = new Date().toISOString()
-    const before = await qaInstalledInfo(roles.A.serial, dutVariant.pkg).catch(() => ({ installed: null }))
+    const versions = await qaRoleVersions(roles, opts.update ? ['A'] : [])
+    const before = versions.info.A || { installed: null }
+    const warnings = versions.warnings
     const pendingAsk = new Map()
     let askSeq = 0
 
@@ -1824,22 +1960,29 @@ ipcMain.handle('qa:run', async (_, opts = {}) => {
     })
     qaActive = { runner, runId, pendingAsk, logcats }
     logMirror(`[QA] 실행 시작 ${runId}: ${app0.name} ${dutVariant.name} · ${sel.items.length}개 항목${opts.update ? ' · 업데이트 테스트' : ''}`)
+    for (const w of warnings) logMirror(`[QA] 경고: ${w}`)
     qaSend('qa:progress', {
       runId, type: 'run-start', total: sel.items.length, update: !!opts.update,
       devices: Object.fromEntries(Object.entries(roles).map(([k, r]) => [k, r.serial])),   // 역할 → 기기 (화면의 역할 배지용)
       items: sel.items.map(it => ({ id: it.id, title: it.title || '' })),   // 실행 중 결과 화면의 항목 목록 (아직 안 돈 것은 To do)
+      warnings,
     })
+    for (const w of warnings) qaSend('qa:progress', { runId, type: 'log', message: `경고: ${w}` })
 
     // 실행은 기다리지 않고 돌려보낸다 — 진행은 qa:progress 로 흘린다
     ;(async () => {
       let out = { items: [], stopped: false }
       let error = ''
-      try { out = await runner.run({ items: sel.items, update: !!opts.update }) } catch (e) { error = String(e?.message || e) }
+      const awakeSerials = Object.values(roles).map(r => r.serial)
+      try {
+        await qaKeepAwake(awakeSerials)
+        out = await runner.run({ items: sel.items, update: !!opts.update })
+      } catch (e) { error = String(e?.message || e) } finally { await qaReleaseAwake(awakeSerials).catch(() => {}) }
       for (const l of Object.values(logcats)) l.stop()
       const after = await qaInstalledInfo(roles.A.serial, dutVariant.pkg).catch(() => ({ installed: null }))
       const items = out.items.map(it => ({
         ...it,
-        change: it.phase === 'before' ? '' : qaResults.classifyChange(sel.latest[it.id]?.status, it.status),
+        change: it.phase === 'before' ? '' : qaResults.classifyChange(qaResults.verdictStatus(sel.latest[it.id]), it.status),
         prev: sel.latest[it.id] ? { status: sel.latest[it.id].status, runId: sel.latest[it.id].runId, jira: sel.latest[it.id].jira || '' } : null,
         jira: sel.latest[it.id]?.jira && it.status !== 'Pass' ? sel.latest[it.id].jira : '',
         why: sel.reasons?.[it.id] || undefined,   // 변경 기반 범위: changed / related / smoke / failed
@@ -1863,6 +2006,7 @@ ipcMain.handle('qa:run', async (_, opts = {}) => {
         devices: Object.fromEntries(Object.entries(roles).map(([k, r]) => [k, { serial: r.serial, variant: r.variantId }])),
         checklist: sel.checklist.name,
         stopped: !!out.stopped, error: error || out.message || '',
+        warnings: warnings.length ? warnings : undefined,   // 실행 전 점검 경고 (역할마다 버전이 다름 등)
         items,
         summary: qaResults.summarize(items),
       }

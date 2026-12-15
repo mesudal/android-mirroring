@@ -1164,17 +1164,37 @@ async function importQaChecklist() {
 // 이번 회차에 사람이 결과를 적는 탭을 CSV 로 가져와, 결과 칸이 Skip 이 아닌 항목을 "직접 고른 항목" 범위로 잡는다.
 // 메모 열 내용은 사람 판정 창·결과표·Jira 초안에 "회차 메모" 로 보인다. 끝나면 [결과 열 복사] → 시트 결과 열 첫 칸에 붙여넣기.
 function qaRoundMemo(id) { return qaAuto.round?.rows?.find(r => r.id === id)?.memo || '' }
+// 메모 열의 Jira 이슈 키 (예전 회차 파일은 memoKeys 가 없어 여기서 뽑는다 — qa-round.js memoIssueKeys 와 같은 규칙)
+function qaRoundMemoKeys(id) {
+  const row = qaAuto.round?.rows?.find(r => r.id === id)
+  if (!row) return []
+  return row.memoKeys || [...new Set(String(row.memo || '').match(/\b[A-Z][A-Z0-9]+-\d+\b/g) || [])]
+}
+function qaJiraIssueUrl(key) {
+  const site = String(jiraCfgCache?.site || '').replace(/^https?:\/\//, '').replace(/\/+$/, '')
+  return site ? `https://${site}/browse/${key}` : ''
+}
 
 function renderQaRoundInfo() {
   const el = document.getElementById('qaRoundInfo')
   if (!el) return
   const rd = qaAuto.round
   if (!rd) { el.textContent = '회차 시트 없음 — 기준표 기준으로만 실행합니다'; el.title = ''; return }
-  const targets = rd.rows.filter(r => !/^skip/i.test(r.result))
+  // 가져올 때 쓴 열·옵션을 입력칸에 되살린다 (회차 파일에 저장돼 있다)
+  const setVal = (id, v) => { const i = document.getElementById(id); if (i && v != null) i.value = v }
+  setVal('qaRoundResultCol', rd.resultCol)
+  setVal('qaRoundMemoCol', rd.memoCol)
+  setVal('qaRoundGradeCol', rd.gradeCol || '')
+  setVal('qaRoundGradeValue', rd.gradeValue || '')
+  const oe = document.getElementById('qaRoundOnlyEmpty')
+  if (oe) oe.checked = !!rd.onlyEmpty
+  const targetIds = new Set(rd.targets || rd.rows.filter(r => !/^skip/i.test(r.result)).map(r => r.id))
+  const targets = rd.rows.filter(r => targetIds.has(r.id))
   const have = new Set((qaAuto.checklist?.items || []).map(it => it.id))
   const missing = targets.filter(r => !have.has(r.id)).map(r => r.id)
   const memos = rd.rows.filter(r => r.memo).length
-  el.textContent = `회차 시트: ${rd.name} · ${rd.rows.length}개 중 이번 범위 ${targets.length}개 (결과 ${rd.resultCol}열 "${rd.header?.result || ''}" 의 Skip 제외) · 메모 ${memos}개`
+  const filters = ['Skip 제외', rd.gradeCol && `등급 ${rd.gradeCol}열 ${rd.gradeValue || '값 있음'}`, rd.onlyEmpty && '빈 칸·To do 만'].filter(Boolean).join(', ')
+  el.textContent = `회차 시트: ${rd.name} · ${rd.rows.length}개 중 이번 범위 ${targets.length}개 (결과 ${rd.resultCol}열 "${rd.header?.result || ''}" — ${filters}) · 메모 ${memos}개`
     + (missing.length ? ` · 기준표에 없는 ID ${missing.length}개` : '')
   el.title = [missing.length && `기준표에 없는 ID: ${missing.join(', ')}`, ...(rd.warnings || [])].filter(Boolean).join('\n')
 }
@@ -1184,7 +1204,10 @@ async function importQaRound() {
   if (!appId) { showToast('QA 대상 앱을 먼저 선택해 주세요', true); return }
   const resultCol = (document.getElementById('qaRoundResultCol')?.value || 'O').trim()
   const memoCol = (document.getElementById('qaRoundMemoCol')?.value || '').trim()
-  const r = await window.db.qaRoundImport({ appId, resultCol, memoCol })
+  const gradeCol = (document.getElementById('qaRoundGradeCol')?.value || '').trim()
+  const gradeValue = (document.getElementById('qaRoundGradeValue')?.value || '').trim()
+  const onlyEmpty = !!document.getElementById('qaRoundOnlyEmpty')?.checked
+  const r = await window.db.qaRoundImport({ appId, resultCol, memoCol, gradeCol, gradeValue, onlyEmpty })
   if (r.canceled) return
   if (!r.ok) { showToast(r.message, true); return }
   qaAuto.round = r.round
@@ -1195,7 +1218,7 @@ async function importQaRound() {
   if (scope) scope.value = 'custom'
   renderQaRoundInfo()
   await previewQaRun()
-  showToast(`회차 시트: ${r.targets.length}개 항목을 이번 범위로 잡았습니다 (Skip 제외)`)
+  showToast(`회차 시트: ${r.targets.length}개 항목을 이번 범위로 잡았습니다 (Skip 제외${gradeCol ? `, 등급 ${gradeCol.toUpperCase()}열` : ''}${onlyEmpty ? ', 빈 칸만' : ''})`)
 }
 
 async function clearQaRound() {
@@ -1212,7 +1235,11 @@ async function copyQaRoundColumn() {
   const r = await window.db.qaRoundColumn(appId)
   if (!r.ok) { showToast(r.message, true); return }
   try { await navigator.clipboard.writeText(r.text) } catch (e) { showToast('복사하지 못했습니다: ' + e.message, true); return }
-  showToast(`결과 열을 복사했습니다 — 시트 ${r.startCell} 칸을 누르고 붙여넣으세요 (바뀐 칸 ${r.changed}개, 실행 ${r.runs}회분. Skip·결과 없는 칸은 원래 값 그대로)`)
+  // 가져온 지 오래됐으면 그사이 다른 사람이 시트를 고쳤을 수 있다 — 막지는 않고 알린다
+  const ageMin = r.importedAt ? Math.floor((Date.now() - new Date(r.importedAt).getTime()) / 60000) : 0
+  const stale = ageMin >= 30 ? ` · 주의: 회차 시트를 가져온 지 ${ageMin >= 120 ? `${Math.floor(ageMin / 60)}시간` : `${ageMin}분`}이 지났습니다 — 그사이 다른 사람이 시트를 고쳤다면 다시 가져온 뒤 복사하세요` : ''
+  showToast(`결과 열을 복사했습니다 — 시트 ${r.startCell} 칸을 누르고 붙여넣으세요 (${r.startCell}~${r.endCell || ''}, 마지막 줄 ${r.lastId || '?'}`
+    + ` · 바뀐 칸 ${r.changed}개, 실행 ${r.runs}회분. Skip·결과 없는 칸${r.kept ? `·환경/도구 Blocked·확인 필요 등 ${r.kept}칸` : ''}은 원래 값 그대로)${stale}`, !!stale)
 }
 
 // builtin: 앱에 든 기본 시나리오를 사용자 폴더 아래 "기본(참고용)" 에 복사해 연다 (보기·복사해 고치기용)
@@ -1287,6 +1314,9 @@ function openQaPageFromBar() {
 // 실행 기록(result.json)은 실행이 끝나야 저장되므로, 진행 이벤트(item-start/step/item-end)로 같은 모양의 행을 쌓는다.
 // 기기별 동시 진행이면 한 항목에 레인마다 결과가 오고, 행 상태는 가장 나쁜 것(아직 도는 레인이 있으면 진행 중).
 const QA_WORST = ['Fail', 'Blocked', 'To do', 'Skipped', 'Pass']
+// 결과 종류 이름 (qa-results.js 의 BLOCK_KIND_LABEL / SKIP_KIND_LABEL 과 같게)
+const QA_BLOCK_KIND_LABEL = { env: '환경', tool: '도구', app: '앱', pre: '사전 조건' }
+const QA_SKIP_KIND_LABEL = { na: '대상 아님', human: '사람이 건너뜀', step: '시나리오 건너뜀' }
 function qaLiveKey(id, phase) { return `${phase || ''}|${id}` }
 function qaLiveRow(id, phase, title) {
   const L = qaAuto.live
@@ -1326,7 +1356,7 @@ function qaLiveEvent(e) {
   } else if (e.type === 'item-end') {
     const row = qaLiveRow(e.itemId, e.phase)
     if (e.lane) qaLiveSetLane(row, e.lane, e.status, e.reason)
-    else { row.status = e.status; row.reason = e.reason || '' }
+    else { row.status = e.status; row.reason = e.reason || ''; row.hold = !!e.hold; row.blockKind = e.blockKind; row.skipKind = e.skipKind }
     for (const f of e.evidence || []) if (!row.evidence.includes(f)) row.evidence.push(f)
   } else return
   qaLiveRefresh()
@@ -1488,6 +1518,8 @@ function openQaAsk(req) {
     box.replaceChildren(...(prompt
       ? [btn('계속 진행', 'primary', { action: 'continue' }), btn('진행할 수 없음 (Blocked)', '', { action: 'block' }), btn('전체 중단', 'danger', { action: 'stop' })]
       : [btn('Pass', 'primary', { result: 'Pass' }), btn('Fail', 'danger', { result: 'Fail' }), btn('Blocked', '', { result: 'Blocked' }),
+        // 확인 필요: 기대 결과 일부를 확인하지 못했을 때 — 판정하지 않고 To do 로 남겨 다음 실행에서 다시 본다 (시트 칸은 바꾸지 않는다)
+        btn('확인 필요', '', { result: 'Hold' }),
         btn('건너뛰기', '', { result: 'Skipped' }), btn('전체 중단', '', { action: 'stop' })]))
   }
   document.getElementById('qaAskOverlay')?.classList.add('open')
@@ -1544,6 +1576,7 @@ async function loadQaRunDetail(runId) {
   if (runId === QA_LIVE_ID) {
     if (!qaAuto.live) return
     qaAuto.tagFailures = []
+    qaAuto.blockedSummary = []
     qaAuto.live.drawnAt = Date.now()
     qaAuto.run = qaLiveRun()
     renderQaResults()
@@ -1553,6 +1586,7 @@ async function loadQaRunDetail(runId) {
   if (!r.ok) { showToast(r.message, true); return }
   qaAuto.run = r.run
   qaAuto.tagFailures = r.tagFailures || []
+  qaAuto.blockedSummary = r.blockedSummary || []
   renderQaResults()
 }
 
@@ -1572,10 +1606,23 @@ function renderQaResults() {
   const tagEl = document.getElementById('qaResultTags')
   if (tagEl) {
     const tf = (qaAuto.tagFailures || []).slice(0, 6)
-    tagEl.hidden = !tf.length
-    tagEl.textContent = tf.length ? `실패가 많은 기능: ${tf.map(a => `${a.tag} ${a.fail}/${a.total}`).join(' · ')}` : ''
-    tagEl.title = tf.map(a => `${a.tag}: ${a.ids.join(', ')}`).join('\n')
+    // Blocked·Skipped·확인 필요를 종류·사유별로 (환경 문제는 앱 버그가 아니다, 도구는 시나리오 수정 대상)
+    // 확인 필요(hold)는 막힘과 따로 센다 — 사람이 다시 봐야 하는 항목이라 성격이 다르다
+    const allBs = (qaAuto.blockedSummary || []).filter(g => g.status !== 'Skipped' || g.kind !== 'na')
+    const holdGroups = allBs.filter(g => g.status === 'hold')
+    const holdN = holdGroups.reduce((n, g) => n + g.count, 0)
+    const bs = allBs.filter(g => g.status !== 'hold').slice(0, 6)
+    const parts = []
+    if (bs.length) parts.push(`막힘·건너뜀: ${bs.map(g => `${g.status}(${g.label}) ${g.prefix} ${g.count}`).join(' · ')}`)
+    if (holdN) parts.push(`확인 필요 ${holdN}개: ${holdGroups.flatMap(g => g.ids).slice(0, 8).join(', ')}${holdN > 8 ? ' …' : ''}`)
+    if (tf.length) parts.push(`실패가 많은 기능: ${tf.map(a => `${a.tag} ${a.fail}/${a.total}`).join(' · ')}`)
+    tagEl.hidden = !parts.length
+    tagEl.textContent = parts.join('  /  ')
+    tagEl.title = [...allBs.map(g => `${g.label} · ${g.prefix}: ${g.ids.join(', ')}`), ...tf.map(a => `${a.tag}: ${a.ids.join(', ')}`)].join('\n')
   }
+  // 확인 필요(hold)는 상태가 To do 라 요약 줄에 따로 센다
+  const holdCount = (run.items || []).filter(it => it.hold && it.phase !== 'before').length
+  const holdText = holdCount ? ` · 확인 필요 ${holdCount}` : ''
   if (run.live) {
     // 실행 중: 끝난 항목 수와 지금 도는 항목. 재실패·수정 확인은 실행이 끝나야 계산된다
     const doneN = run.items.filter(it => it.status !== 'To do' && it.status !== QA_RUNNING).length
@@ -1584,13 +1631,14 @@ function renderQaResults() {
       + ' · 재실패·수정 확인·Jira 등록은 실행이 끝나면 볼 수 있습니다')
   } else {
     setText('qaResultHead', `${run.app?.name} ${run.app?.variantName} · ${build}${upd} · ${scope} · ${run.checklist || ''} — `
-      + `Pass ${s.Pass || 0} · Fail ${s.Fail || 0} · Blocked ${s.Blocked || 0} · Skipped ${s.Skipped || 0} · To do ${s['To do'] || 0}`
+      + `Pass ${s.Pass || 0} · Fail ${s.Fail || 0} · Blocked ${s.Blocked || 0} · Skipped ${s.Skipped || 0} · To do ${s['To do'] || 0}${holdText}`
       + ` · 재실패 ${s.regression || 0} · 수정 확인 ${s.fixed || 0} · 미해결 ${s.still || 0}${run.stopped ? ' · 중단됨' : ''}${run.error ? ` · ${run.error}` : ''}`)
   }
 
   const show = document.getElementById('qaResultShow')?.value || ''
   const rows = run.items.filter(it => {
     if (show === 'bad') return it.status === 'Fail' || it.status === 'Blocked'
+    if (show === 'hold') return !!it.hold
     if (show === 'done') return it.status !== 'To do'
     if (show === 'regression' || show === 'fixed') return it.change === show
     if (show === 'before') return it.phase === 'before'
@@ -1607,8 +1655,18 @@ function renderQaResults() {
     st.append(qaEl2('span', `qa-badge qa-st-${QA_STATUS_CLASS[it.status] || 'todo'}`, it.status))
     if (it.mode && it.mode !== 'auto') st.append(qaEl2('span', 'qa-mode', it.mode === 'manual' ? '사람' : '반자동'))
     if (QA_WHY_LABEL[it.why]) st.append(qaEl2('span', 'qa-mode', QA_WHY_LABEL[it.why]))
+    // 결과 종류: Blocked(환경·도구·앱·사전 조건) / Skipped(대상 아님·사람·시나리오) / 확인 필요
+    const kindLabel = it.hold ? '확인 필요' : it.status === 'Blocked' ? QA_BLOCK_KIND_LABEL[it.blockKind] : it.status === 'Skipped' ? QA_SKIP_KIND_LABEL[it.skipKind] : ''
+    if (kindLabel) st.append(qaEl2('span', 'qa-mode', kindLabel))
     // 기기별 동시 진행 결과: 역할마다 상태 (예: A Pass · B Fail)
     if (it.lanes) st.append(qaEl2('div', 'qa-prev', Object.entries(it.lanes).map(([lane, l]) => `${lane} ${l.status}`).join(' · ')))
+    // 회차 메모에 이슈 키가 있으면: 이번에 Pass 면 그 버그가 재현되지 않은 것
+    const memoKeys = qaRoundMemoKeys(it.id)
+    if (memoKeys.length && it.status === 'Pass') {
+      const badge = qaEl2('span', 'qa-mode', `메모 버그 미재현(${memoKeys.join(', ')})`)
+      badge.title = '회차 메모에 적힌 이슈가 이번 실행에서 재현되지 않았습니다 — 수정 확인 후보'
+      st.append(badge)
+    }
     tr.append(st)
     const ch = qaEl2('td')
     if (QA_CHANGE_LABEL[it.change]) ch.append(qaEl2('span', `qa-badge qa-ch-${it.change}`, QA_CHANGE_LABEL[it.change]))
@@ -1628,12 +1686,43 @@ function renderQaResults() {
     }
     tr.append(ev)
     const jr = qaEl2('td')
+    // 판정과 별개로 연결한 이슈(Pass 항목의 별도 버그 등) — 판정용 키 뒤에 따로 보인다
+    const extraKeys = qaEl2('span')
+    for (const key of it.jiraExtra || []) {
+      const eb = qaEl2('button', 'link-btn', key)
+      eb.title = '판정과 별개로 연결한 이슈 — Jira 에서 열기'
+      eb.onclick = () => { const url = qaJiraIssueUrl(key); if (url) window.db.jiraOpen(url) }
+      extraKeys.append(eb)
+    }
     if (it.jira) {
       const b = qaEl2('button', 'link-btn', it.jira)
       b.onclick = () => jiraCfgCache.site && window.db.jiraOpen(`https://${String(jiraCfgCache.site).replace(/^https?:\/\//, '').replace(/\/+$/, '')}/browse/${it.jira}`)
+      jr.append(b, extraKeys)
+    } else if (!run.live && it.status === 'Pass') {
+      // 기대 결과는 맞았지만 다른 결함을 봤을 때 — 판정은 Pass 그대로 두고 따로 등록한다 (QA-버그-Jira-규칙)
+      jr.append(extraKeys)
+      const b = qaEl2('button', 'btn-sm', '별도 버그 등록')
+      b.title = '항목 판정은 Pass 로 두고, 함께 발견한 다른 결함을 따로 등록합니다'
+      b.onclick = () => openJiraForQa(run, it, { extra: true })
       jr.append(b)
     } else if (!run.live && (it.status === 'Fail' || it.status === 'Blocked')) {
+      jr.append(extraKeys)
+      // 회차 메모에 이미 이슈가 있으면 새로 등록하지 말고 그 이슈에 재현 댓글 (QA-버그-Jira-규칙)
+      if (memoKeys.length) {
+        jr.append(qaEl2('div', 'qa-prev', `기존 이슈 ${memoKeys.join(', ')} — 새로 등록하지 말고 재현 댓글`))
+        for (const key of memoKeys) {
+          const ob = qaEl2('button', 'link-btn', key)
+          ob.title = 'Jira 에서 열기'
+          ob.onclick = () => {
+            const url = qaJiraIssueUrl(key)
+            if (!url) { showToast('Jira 사이트 주소가 설정되지 않았습니다', true); return }
+            window.db.jiraOpen(url)
+          }
+          jr.append(ob)
+        }
+      }
       const b = qaEl2('button', 'btn-sm', '등록')
+      if (memoKeys.length) b.title = '회차 메모에 기존 이슈가 있습니다 — 다른 버그일 때만 새로 등록하세요'
       b.onclick = () => openJiraForQa(run, it)
       jr.append(b)
     }
@@ -1835,31 +1924,212 @@ async function saveQaAccount() {
 // 기존 Jira 등록 창을 QA 내용으로 채워 연다. 자동 등록은 하지 않는다 (사람이 확인 후 등록).
 let jiraQaContext = null
 
-function buildQaJiraDescription(run, it, item) {
+// 등록 관례상 초안에는 가운뎃점(U+00B7)을 쓰지 않는다 — 구분은 쉼표·슬래시로.
+// devInfo: { [역할]: { model, release } | null } — openJiraForQa 가 device:info 로 읽어 넘긴다(못 읽으면 '확인 못 함')
+// opts.extra: Pass 항목에서 따로 등록하는 별도 버그
+function buildQaJiraDescription(run, it, item, devInfo = {}, opts = {}) {
   const sec = (title, text) => (text ? `h3. ${title}\n${text}\n\n` : '')
   const build = run.build ? `v${run.build.versionName} (${run.build.versionCode})` : '알 수 없음'
-  const devices = Object.entries(run.devices || {}).map(([k, d]) => `* 역할 ${k}: ${d.serial} (${d.variant})`).join('\n')
-  return sec('사전 조건', item?.pre)
+  const devices = Object.entries(run.devices || {}).map(([k, d]) => {
+    const info = devInfo[k]
+    const env = info && (info.model || info.release) ? `${info.model || '모델 확인 못 함'}, Android ${info.release || '확인 못 함'}` : '기기 정보 확인 못 함'
+    return `* 역할 ${k}: ${env} (${d.serial}, ${d.variant})`
+  }).join('\n')
+  const related = [`* ID: ${it.id}`, `* 항목: ${it.title || item?.title || ''}`,
+    (item?.major || item?.minor) ? `* 분류: ${[item?.major, item?.minor].filter(Boolean).join(' / ')}` : ''].filter(Boolean).join('\n')
+  // 실제 결과: 판정 + 실패한 단계 + 마지막 단계 기록 몇 줄 + 레인별 재현
+  const steps = it.steps || []
+  // 실패 단계는 정리(teardown) 실패가 아니라 pre·steps 쪽에서 찾는다
+  const failIdx = steps.map(s => s.ok || s.part === 'teardown').lastIndexOf(false)
+  const stepLine = s => `* [${s.ok ? 'OK' : '실패'}] ${s.part ? `${s.part} ` : ''}${s.label || ''}${s.message ? `: ${s.message}` : ''}`
+  const actual = opts.extra
+    ? [`항목 판정은 ${it.status} 입니다 (기대 결과는 충족). 함께 발견한 별도 결함을 아래에 적어 주세요.`, '* 현상: ']
+    : [`${it.status}: ${it.reason || ''}`]
+  if (!opts.extra) {
+    if (failIdx >= 0) actual.push(`실패 단계 ${failIdx + 1}: ${steps[failIdx].label || ''}${steps[failIdx].message ? ` (${steps[failIdx].message})` : ''}`)
+    if (steps.length) actual.push('최근 단계 기록:', ...steps.slice(-5).map(stepLine))
+    if (it.lanes) {
+      const ls = Object.entries(it.lanes)
+      const k = ls.filter(([, l]) => l.status === it.status).length
+      actual.push(`재현: ${k}/${ls.length} 기기 (${ls.map(([lane, l]) => `${lane} ${l.status}`).join(', ')})`)
+    }
+  }
+  const memoKeys = qaRoundMemoKeys(it.id)
+  return sec('관련 항목', related)
+    + sec('사전 조건', item?.pre)
     + sec('절차', item?.steps)
     + sec('기대 결과', item?.expected)
-    + sec('실제 결과', `${it.status} — ${it.reason || ''}`)
+    + sec('실제 결과', actual.join('\n'))
     + sec('회차 메모', qaRoundMemo(it.id))
+    + sec('관련 이슈', memoKeys.length ? memoKeys.map(k => `* ${k}`).join('\n') : '')
     + sec('환경', [`* 앱: ${run.app?.name} ${run.app?.variantName} ${build}`, devices,
-      `* QA 실행: ${run.id}${it.phase ? ` (${QA_PHASE_LABEL[it.phase]})` : ''} · 체크리스트 ${run.checklist || ''}`].filter(Boolean).join('\n'))
-    + (it.evidence?.length ? `_스크린샷·화면 구조·로그는 첨부 파일을 확인하세요._\n` : '')
+      `* QA 실행: ${run.id}${it.phase ? ` (${QA_PHASE_LABEL[it.phase]})` : ''}, 체크리스트 ${run.checklist || ''}`].filter(Boolean).join('\n'))
+    + (it.evidence?.length ? `_스크린샷, 화면 구조, 로그는 첨부 파일을 확인하세요._\n` : '')
 }
 
-async function openJiraForQa(run, it) {
+// 역할 기기의 모델·Android 버전 — 지금 연결돼 있으면 읽고, 아니면(또는 3초 넘게 걸리면) null
+async function qaJiraDeviceInfo(run) {
+  const out = {}
+  await Promise.all(Object.entries(run.devices || {}).map(async ([k, d]) => {
+    try {
+      const r = await Promise.race([window.db.deviceInfo(d.serial), new Promise(res => setTimeout(() => res(null), 3000))])
+      out[k] = r?.ok ? { model: r.model || '', release: r.release || '' } : null
+    } catch { out[k] = null }
+  }))
+  return out
+}
+
+// opts.extra: Pass 항목의 별도 버그 — 연결해도 항목 판정(it.jira)은 건드리지 않고 jiraExtra 에 더한다
+async function openJiraForQa(run, it, opts = {}) {
   const item = qaChecklistItem(it.id)
-  jiraQaContext = { runId: run.id, itemId: it.id, phase: it.phase || '', evidence: it.evidence || [] }
+  jiraQaContext = {
+    runId: run.id, itemId: it.id, phase: it.phase || '', evidence: it.evidence || [], extra: !!opts.extra,
+    run, it,
+  }
   await openJiraModal(false, true)
   if (!document.getElementById('jiraOverlay')?.classList.contains('open')) { jiraQaContext = null; return }
+  const ctx = jiraQaContext
   const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v }
   set('jiraMSummary', `[QA][${it.id}] ${it.title || item?.title || ''}`.trim())
-  set('jiraMDesc', buildQaJiraDescription(run, it, item))
+  set('jiraMDesc', buildQaJiraDescription(run, it, item, {}, opts))
   // 증거 파일을 붙이므로 지금 화면 캡처·화면 LogCat 은 기본으로 끈다
   const shot = document.getElementById('jiraMShot'); if (shot) shot.checked = false
   const log = document.getElementById('jiraMLog'); if (log) log.checked = false
+  // 중복 후보 찾기와 기기 정보 읽기는 창을 띄운 뒤 뒤따라 채운다
+  renderJiraQaCandidates(null)
+  qaJiraLoadCandidates(ctx)
+  const desc = document.getElementById('jiraMDesc')
+  const initial = desc?.value
+  qaJiraDeviceInfo(run).then(info => {
+    // 사람이 그새 본문을 고쳤으면 덮어쓰지 않는다
+    if (jiraQaContext !== ctx || !desc || desc.value !== initial) return
+    desc.value = buildQaJiraDescription(run, it, item, info, opts)
+  })
+}
+
+// ── 중복 후보 · 기존 이슈에 연결 · 재현 댓글 ──
+// 의미가 같은지는 사람이 고른다. 아무것도 자동으로 연결·댓글하지 않는다.
+async function qaJiraLoadCandidates(ctx) {
+  const r = await window.db.jiraSearch({ project: jiraCfgCache.project, itemId: ctx.itemId, keys: qaRoundMemoKeys(ctx.itemId) })
+  if (jiraQaContext !== ctx) return
+  if (!r?.ok) { renderJiraQaCandidates([], r?.message || '검색 실패'); return }
+  renderJiraQaCandidates(r.issues || [], r.warn || '')
+}
+
+function renderJiraQaCandidates(list, warn = '') {
+  const box = document.getElementById('jiraMDup')
+  if (!box) return
+  const ctx = jiraQaContext
+  box.hidden = !ctx
+  setJiraCommentBox(null)
+  if (!ctx) { box.replaceChildren(); return }
+  const head = qaEl2('div', 'qa-prev', list === null ? '기존 이슈 찾는 중…'
+    : list.length ? `기존 이슈 후보 ${list.length}개 — 같은 현상이면 새로 등록하지 말고 연결하거나 재현 댓글을 남기세요` : '기존 이슈 후보 없음')
+  box.replaceChildren(head)
+  if (warn) box.append(qaEl2('div', 'qa-prev', `(${warn})`))
+  for (const i of list || []) {
+    const row = qaEl2('div', 'jira-dup-row')
+    row.append(qaEl2('span', 'qa-mono', i.key),
+      qaEl2('span', 'qa-mode', `${i.status || '?'}${i.from === 'memo' ? ', 회차 메모' : ''}`),
+      qaEl2('span', 'jira-dup-sum', i.summary || ''))
+    const open = qaEl2('button', 'link-btn', '열기')
+    open.onclick = () => window.db.jiraOpen(i.url || qaJiraIssueUrl(i.key))
+    const link = qaEl2('button', 'btn-sm', '이 이슈에 연결')
+    link.title = '새 이슈를 만들지 않고 이 키를 실행 기록에 남깁니다'
+    link.onclick = () => qaJiraLinkExisting(i.key)
+    const cm = qaEl2('button', 'btn-sm', '재현 댓글 남기기')
+    cm.title = '초안을 확인·수정한 뒤 [댓글 보내기]를 눌러야 보내집니다'
+    cm.onclick = () => setJiraCommentBox(i.key)
+    row.append(open, link, cm)
+    box.append(row)
+  }
+}
+
+async function qaJiraLinkExisting(key) {
+  const ctx = jiraQaContext
+  if (!ctx) return
+  const l = await window.db.qaLinkJira({ runId: ctx.runId, itemId: ctx.itemId, phase: ctx.phase, key, extra: ctx.extra })
+  if (!l?.ok) { showToast(`연결하지 못했습니다: ${l?.message || ''}`, true); return }
+  closeJiraModal(false)
+  showToast(l.already ? `${key} 는 이미 연결돼 있습니다` : `${key} 에 연결했습니다 (새 이슈는 만들지 않았습니다)`)
+  if (qaAuto.run?.id === ctx.runId) loadQaRunDetail(ctx.runId)
+}
+
+// 재현 댓글 초안: [재확인] 빌드, 시각, 기기 + 결과 + 사유 + 증거 파일명
+// extra: Pass 항목에서 연 "별도 버그 등록" — 항목 판정과 별개로 본 결함을 재현한 것
+function qaRecheckVerdict(it, extra) {
+  if (extra) return `항목 판정 ${it.status}, 별도 결함 재현`
+  if (it.status === 'Fail') return 'Fail (재현됨)'
+  if (it.status === 'Pass') return 'Pass (재현되지 않음)'
+  return `확인 못 함 (${it.status}${it.reason ? `: ${String(it.reason).split('\n')[0]}` : ''})`
+}
+function buildQaRecheckComment(run, it, devInfo = {}, extra = false) {
+  const build = run.build ? `v${run.build.versionName} (${run.build.versionCode})` : '빌드 알 수 없음'
+  const when = new Date(it.startedAt || run.startedAt || Date.now()).toLocaleString('ko-KR')
+  const devs = Object.entries(run.devices || {}).map(([k, d]) => {
+    const info = devInfo[k]
+    return `역할 ${k} ${info?.model ? `${info.model}, Android ${info.release || '?'}` : d.serial}`
+  }).join(', ')
+  const lines = [`[재확인] ${build}, ${when}, ${devs || '기기 정보 없음'}`,
+    `* 항목: ${it.id} ${it.title || ''}`.trim(),
+    `* 결과: ${qaRecheckVerdict(it, extra)}`]
+  if (it.reason) lines.push(`* 사유: ${it.reason}`)
+  if (it.lanes && it.status === 'Fail' && !extra) {
+    const ls = Object.entries(it.lanes)
+    lines.push(`* 재현: ${ls.filter(([, l]) => l.status === it.status).length}/${ls.length} 기기`)
+  }
+  if (it.evidence?.length) lines.push(`* 증거: ${it.evidence.map(f => f.split('/').pop()).join(', ')}`)
+  return lines.join('\n')
+}
+
+function setJiraCommentBox(key) {
+  const box = document.getElementById('jiraMCommentBox')
+  if (!box) return
+  const ctx = jiraQaContext
+  box.hidden = !key || !ctx
+  box.dataset.key = key || ''
+  if (!key || !ctx) return
+  setText('jiraMCommentKey', `${key} 에 남길 재현 댓글 — 고친 뒤 [댓글 보내기]를 눌러야 보내집니다`)
+  const ta = document.getElementById('jiraMComment')
+  if (ta) ta.value = buildQaRecheckComment(ctx.run, ctx.it, {}, ctx.extra)
+  const ev = document.getElementById('jiraMCommentEv')
+  if (ev) { ev.checked = false; ev.disabled = !ctx.evidence.length }
+  qaJiraDeviceInfo(ctx.run).then(info => {
+    if (jiraQaContext !== ctx || box.dataset.key !== key || !ta) return
+    const before = buildQaRecheckComment(ctx.run, ctx.it, {}, ctx.extra)
+    if (ta.value === before) ta.value = buildQaRecheckComment(ctx.run, ctx.it, info, ctx.extra)
+  })
+  ta?.focus()
+}
+
+let jiraCommentSending = false
+async function sendJiraQaComment() {
+  const box = document.getElementById('jiraMCommentBox')
+  const ctx = jiraQaContext
+  const key = box?.dataset.key
+  const body = (document.getElementById('jiraMComment')?.value || '').trim()
+  if (!ctx || !key) return
+  if (!body) { showToast('댓글 내용이 비어 있습니다', true); return }
+  if (jiraCommentSending) return
+  jiraCommentSending = true
+  const btn = document.getElementById('jiraMCommentSend')
+  if (btn) btn.disabled = true
+  try {
+    const withEv = !!document.getElementById('jiraMCommentEv')?.checked
+    const r = await window.db.jiraComment({ key, body, ...(withEv ? { qaRunId: ctx.runId, qaItemId: ctx.itemId, qaEvidence: ctx.evidence } : {}) })
+    if (!r?.ok) { showToast(r?.message || '댓글 실패', true); mirrorLog('[Jira] 댓글 실패 — ' + (r?.message || '')); return }
+    // 이 이슈로 이어 보도록 실행 기록에도 키를 남긴다 (새 이슈는 만들지 않았다)
+    const l = await window.db.qaLinkJira({ runId: ctx.runId, itemId: ctx.itemId, phase: ctx.phase, key, extra: ctx.extra })
+    if (!l?.ok) mirrorLog(`[QA] Jira 키를 실행 기록에 남기지 못했습니다: ${l?.message || ''}`)
+    closeJiraModal(false)
+    showToast(`${key} 에 재현 댓글을 남겼습니다${r.middleDots ? ` (가운뎃점 ${r.middleDots}개를 '/' 로 바꿈)` : ''}`)
+    mirrorLog(`[Jira] ${key} 재현 댓글 — ${r.url || ''}${r.warn ? ` (${r.warn})` : ''}`)
+    if (r.warn) showToast(r.warn, true)
+    if (qaAuto.run?.id === ctx.runId) loadQaRunDetail(ctx.runId)
+  } finally {
+    jiraCommentSending = false
+    if (btn) btn.disabled = false
+  }
 }
 
 // QA 화면 초기 연결 — 실행 중에 렌더러가 새로 고쳐져도 실행 상태를 되찾는다
@@ -5024,6 +5294,7 @@ async function openJiraModal(fromIssue = false, fromQa = false) {
 
   setText('jiraMTarget', `${jiraCfgCache.projectName ? jiraCfgCache.projectName + ' - ' : ''}${jiraCfgCache.project} 에 등록합니다${jiraSprintTargetText()}`)
   clearJiraVideo()
+  if (!fromQa) { const dup = $('jiraMDup'); if (dup) dup.hidden = true; const cb = $('jiraMCommentBox'); if (cb) cb.hidden = true }
 
   // 지난번에 쓰다 만 내용이 있으면 그걸 살리고, 없으면 새 초안을 만든다
   const draft = fromQa ? null : loadJiraDraft()
@@ -5083,6 +5354,7 @@ function closeJiraModal(save = true) {
   // QA 결과에서 연 창은 일반 초안으로 저장하지 않는다 (다음 일반 등록에 QA 내용이 끼지 않게)
   if (save && !jiraQaContext) saveJiraDraft()
   jiraQaContext = null
+  renderJiraQaCandidates(null)   // 컨텍스트가 없으니 후보·댓글 칸을 숨긴다
   $('jiraOverlay')?.classList.remove('open')
   closePickers()
   if (jiraPausedLogcat && jiraPausedDevice?.serial) {
@@ -5115,15 +5387,21 @@ function clearJiraVideo() {
   if (btn) btn.style.display = 'none'
 }
 
+// 같은 창에서 [등록]을 두 번 눌러 이슈가 둘 생기지 않게 막는다 (응답이 늦을 때 다시 누르는 경우)
+let jiraSubmitting = false
 async function submitJira() {
+  if (jiraSubmitting) return
   const btn = $('jiraSubmitBtn')
   const v = id => ($(id)?.value || '').trim()
   if (!v('jiraMSummary')) { showToast('제목을 입력해 주세요', true); return }
   if (!pickerValue('jiraMAssignee')) { showToast('담당자를 선택해 주세요', true); togglePicker('jiraMAssignee'); return }
 
+  jiraSubmitting = true
   if (btn) { btn.disabled = true; btn.innerHTML = '<i class="ti ti-loader"></i>등록 중...' }
   const qaCtx = jiraQaContext
-  const r = await window.db.jiraCreate({
+  let r
+  try {
+  r = await window.db.jiraCreate({
     // QA 실패 항목이면 실행 기록의 증거 파일을 메인이 붙인다 (경로는 메인이 실행 기록 폴더 안인지 확인한다)
     ...(qaCtx ? { qaRunId: qaCtx.runId, qaItemId: qaCtx.itemId, qaEvidence: qaCtx.evidence } : {}),
     project: jiraCfgCache.project,            // 연결 설정에서 고정한 프로젝트로 보낸다
@@ -5137,7 +5415,12 @@ async function submitJira() {
     videoPath: jiraVideoPath,
     serial: state.serial,
   })
-  if (btn) { btn.disabled = false; btn.innerHTML = '<i class="ti ti-send"></i>등록' }
+  } catch (e) {
+    r = { ok: false, message: String(e?.message || e) }
+  } finally {
+    jiraSubmitting = false
+    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="ti ti-send"></i>등록' }
+  }
 
   if (!r.ok) { showToast(r.message || 'Jira 등록 실패', true); mirrorLog('[Jira] 등록 실패 — ' + r.message); return }
   closeJiraModal(false)     // 등록했으니 임시 저장 없이 닫고
@@ -5145,12 +5428,13 @@ async function submitJira() {
   jiraFieldValues = {}
   if (qaCtx) {
     // 실행 기록에 티켓 키를 남겨 다음 회차에서 "수정 확인 / 미해결" 과 함께 보이게 한다
-    const l = await window.db.qaLinkJira({ runId: qaCtx.runId, itemId: qaCtx.itemId, phase: qaCtx.phase, key: r.key })
+    // extra(Pass 항목의 별도 버그)는 판정용 키를 건드리지 않고 jiraExtra 로 남는다
+    const l = await window.db.qaLinkJira({ runId: qaCtx.runId, itemId: qaCtx.itemId, phase: qaCtx.phase, key: r.key, extra: qaCtx.extra })
     if (!l.ok) mirrorLog(`[QA] Jira 키를 실행 기록에 남기지 못했습니다: ${l.message}`)
     if (qaAuto.run?.id === qaCtx.runId) loadQaRunDetail(qaCtx.runId)
   }
-  showToast(`${r.key} 등록 완료${r.sprint ? ` · 스프린트 '${r.sprint}'` : ''}`)
-  mirrorLog(`[Jira] ${r.key} 등록 — ${r.url}` + (r.sprint ? ` · 스프린트 ${r.sprint}` : '') + (r.warn ? ` (${r.warn})` : ''))
+  showToast(`${r.key} 등록 완료${r.sprint ? ` · 스프린트 '${r.sprint}'` : ''}${r.middleDots ? ` · 가운뎃점 ${r.middleDots}개를 '/' 로 바꿔 등록` : ''}`)
+  mirrorLog(`[Jira] ${r.key} 등록 — ${r.url}` + (r.sprint ? ` · 스프린트 ${r.sprint}` : '') + (r.middleDots ? ` · 가운뎃점 ${r.middleDots}개를 '/' 로 바꿈` : '') + (r.warn ? ` (${r.warn})` : ''))
   if (r.warn) showToast(r.warn, true)
   window.db.jiraOpen(r.url)
 }

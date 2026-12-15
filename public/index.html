@@ -420,7 +420,13 @@
               <div class="qa-auto-info" id="qaRoundInfo" style="margin-top:8px">회차 시트 없음 — 기준표 기준으로만 실행합니다</div>
               <div class="qa-auto-actions">
                 <label class="qa-auto-info" title="이번 회차 결과를 적는 열 (예: O)">결과 열 <input id="qaRoundResultCol" class="settings-input" style="width:44px" value="O"></label>
-                <label class="qa-auto-info" title="버그 내용·참고 메모가 있는 열 (예: P)">메모 열 <input id="qaRoundMemoCol" class="settings-input" style="width:44px" value="P"></label>
+                <label class="qa-auto-info" title="버그 내용·참고 메모가 있는 열 (예: P). 메모의 이슈 키(ABC-123)는 결과표에 '기존 이슈' 로 보입니다">메모 열 <input id="qaRoundMemoCol" class="settings-input" style="width:44px" value="P"></label>
+                <label class="qa-auto-info" title="등급 열 (선택, 예: J). CSV 는 시트 필터로 숨긴 줄도 담기 때문에, 시트에서 필터로 고른 묶음만 돌리려면 이 열로 거르세요">등급 열 <input id="qaRoundGradeCol" class="settings-input" style="width:44px" placeholder="없음"></label>
+                <label class="qa-auto-info" title="등급 열에서 이 값인 줄만 (쉼표로 여러 개, 예: 필수,회귀). 비우면 값이 있는 줄 모두">등급 값 <input id="qaRoundGradeValue" class="settings-input" style="width:80px" placeholder="값 있음"></label>
+                <label class="qa-auto-info" title="결과 칸이 비었거나 To do 인 줄만 이번 범위로 (다른 사람이 이미 적은 줄은 건너뜀)"><input type="checkbox" id="qaRoundOnlyEmpty"> 빈 칸만</label>
+              </div>
+              <div class="qa-auto-info">CSV 는 시트 필터로 숨긴 줄도 포함합니다 — 필터로 고른 줄만 돌리려면 등급 열로 거르세요.</div>
+              <div class="qa-auto-actions">
                 <button class="btn-sm" onclick="importQaRound()" title="결과를 적는 탭을 연 채로 구글 시트 → 파일 → 다운로드 → CSV"><i class="ti ti-file-import"></i>회차 시트 가져오기</button>
                 <button class="btn-sm" onclick="copyQaRoundColumn()" title="결과 열 첫 칸에 그대로 붙여넣을 수 있게 시트 줄 순서대로 복사"><i class="ti ti-copy"></i>결과 열 복사</button>
                 <button class="link-btn" onclick="clearQaRound()">해제</button>
@@ -925,6 +931,21 @@
         </div>
       </div>
 
+      <!-- QA 결과에서 연 경우만: 기존 이슈 후보(회차 메모 키 + 항목 ID 검색). 연결·댓글은 사람이 눌러야 한다 -->
+      <div id="jiraMDup" class="jira-dup" hidden></div>
+      <div id="jiraMCommentBox" class="jira-dup" hidden>
+        <div id="jiraMCommentKey" class="qa-prev"></div>
+        <textarea id="jiraMComment" class="modal-input" spellcheck="false" style="min-height:110px; margin:6px 0"></textarea>
+        <div style="display:flex; align-items:center; gap:12px; font-size:12px; color:var(--muted)">
+          <label style="display:flex; align-items:center; gap:6px; cursor:pointer">
+            <input type="checkbox" id="jiraMCommentEv">실행 기록 증거 파일도 이 이슈에 첨부
+          </label>
+          <span style="flex:1"></span>
+          <button class="btn-sm" onclick="setJiraCommentBox(null)">취소</button>
+          <button class="btn-primary" id="jiraMCommentSend" onclick="sendJiraQaComment()"><i class="ti ti-message"></i>댓글 보내기</button>
+        </div>
+      </div>
+
       <input type="text" id="jiraMSummary" class="modal-input" placeholder="제목" style="margin-bottom:10px">
       <textarea id="jiraMDesc" class="modal-input jira-desc" spellcheck="false"></textarea>
 
@@ -1037,6 +1058,7 @@
         <select id="qaResultShow" class="settings-input" onchange="renderQaResults()">
           <option value="">전체</option>
           <option value="bad">Fail·Blocked</option>
+          <option value="hold">확인 필요</option>
           <option value="done">돈 항목만 (진행 중 포함)</option>
           <option value="regression">재실패 (지난 Pass → 이번 Fail)</option>
           <option value="fixed">수정 확인 (지난 Fail → 이번 Pass)</option>

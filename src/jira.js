@@ -515,6 +515,130 @@ async function addIssueToSprint(cfg, sprintId, issueKey) {
   }
 }
 
+// ── 가운뎃점 ─────────────────────────────────────────────────────
+// 등록 관례(docs/QA-버그-Jira-규칙.md)가 제목·본문에 가운뎃점(U+00B7)을 쓰지 않게 한다.
+// 낱말 사이의 '·' 를 '/' 로 바꾸고 몇 개 바꿨는지 돌려준다(앞뒤 공백은 그대로 둔다: 'A · B' → 'A / B').
+function replaceMiddleDots(text) {
+  const s = String(text ?? '')
+  let count = 0
+  const out = s.replace(/·/g, () => { count++; return '/' })
+  return { text: out, count }
+}
+
+// ── 이슈 키 · 조회 · 검색 · 댓글 ─────────────────────────────────
+const ISSUE_KEY_RE = /^[A-Z][A-Z0-9_]+-\d+$/
+function isIssueKey(key) { return ISSUE_KEY_RE.test(String(key || '')) }
+
+// JQL 문자열 리터럴 — 큰따옴표·역슬래시를 이스케이프한다
+function jqlString(s) { return '"' + String(s ?? '').replace(/[\\"]/g, m => '\\' + m) + '"' }
+
+// QA 항목의 중복 후보 JQL: 이 프로젝트의 열린 이슈 중 글자에 항목 ID 가 있는 것.
+// ID 는 낱말 하나로 찾도록 구절 검색("\"ID\"")으로 넣는다. 프로젝트 키가 이상하면 null.
+function buildDupJql(projectKey, itemId) {
+  const key = String(projectKey || '').trim().toUpperCase()
+  const id = String(itemId || '').trim()
+  if (!/^[A-Z][A-Z0-9_]+$/.test(key) || !id) return null
+  return `project = ${key} AND statusCategory != Done AND text ~ ${jqlString(jqlString(id))} ORDER BY updated DESC`
+}
+
+function issueBrief(cfg, i) {
+  const f = (i && i.fields) || {}
+  return {
+    key: i.key, summary: f.summary || '', status: (f.status && f.status.name) || '',
+    done: !!(f.status && f.status.statusCategory && f.status.statusCategory.key === 'done'),
+    updated: f.updated || '', url: `${apiBase(cfg.site)}/browse/${i.key}`,
+  }
+}
+
+// JQL 검색. Jira Cloud 는 /rest/api/2/search 를 /rest/api/2/search/jql 로 옮기는 중이라
+// 새 경로를 먼저 치고, 없으면(404·410) 옛 경로로 한 번 더 친다. 게이트웨이 폴백은 jiraFetch 가 한다.
+async function searchIssues(cfg, jql, fields = ['summary', 'status', 'updated'], maxResults = 10) {
+  const miss = missingFields(cfg)
+  if (miss) return { ok: false, message: miss }
+  if (!String(jql || '').trim()) return { ok: false, message: '검색 조건이 비어 있습니다' }
+  const qs = `jql=${encodeURIComponent(jql)}&fields=${encodeURIComponent((fields || []).join(','))}&maxResults=${Math.max(1, Math.min(50, Number(maxResults) || 10))}`
+  try {
+    let r = await jiraFetch(cfg, `/rest/api/2/search/jql?${qs}`)
+    if (r.status === 404 || r.status === 410) r = await jiraFetch(cfg, `/rest/api/2/search?${qs}`)
+    if (!r.ok) return { ok: false, message: errText(r), status: r.status }
+    const issues = ((r.body && r.body.issues) || []).map(i => issueBrief(cfg, i))
+    return { ok: true, issues }
+  } catch (e) {
+    return { ok: false, message: `검색 실패: ${e.message}` }
+  }
+}
+
+// 이슈 한 건 조회 (fields 만). 회차 메모의 키 확인·등록 후 검증에 쓴다.
+async function getIssue(cfg, key, fields = ['summary', 'status', 'updated']) {
+  const miss = missingFields(cfg)
+  if (miss) return { ok: false, message: miss }
+  if (!isIssueKey(key)) return { ok: false, message: `이슈 키가 올바르지 않습니다: ${key}` }
+  try {
+    const r = await jiraFetch(cfg, `/rest/api/2/issue/${encodeURIComponent(key)}?fields=${encodeURIComponent((fields || []).join(','))}`)
+    if (!r.ok) return { ok: false, message: errText(r), status: r.status }
+    return { ok: true, issue: issueBrief(cfg, r.body), fields: (r.body && r.body.fields) || {} }
+  } catch (e) {
+    return { ok: false, message: `이슈 조회 실패: ${e.message}` }
+  }
+}
+
+// QA 등록 창의 중복 후보: ① 회차 메모의 이슈 키(프로젝트·상태와 무관하게 그대로 보여 준다)
+// ② 이 프로젝트의 열린 이슈 중 항목 ID 가 글자에 있는 것. 같은 키는 한 번만. 의미가 같은지는 사람이 고른다.
+async function findQaCandidates(cfg, { project, itemId, keys } = {}) {
+  const out = []
+  const warn = []
+  const seen = new Set()
+  for (const k of [...new Set((keys || []).filter(isIssueKey))].slice(0, 5)) {
+    const g = await getIssue(cfg, k)
+    if (g.ok) { out.push({ ...g.issue, from: 'memo' }); seen.add(k) }
+    else warn.push(`${k}: ${g.message}`)
+  }
+  const jql = buildDupJql(project || cfg.project, itemId)
+  if (jql) {
+    const s = await searchIssues(cfg, jql)
+    if (s.ok) for (const i of s.issues) { if (!seen.has(i.key)) { out.push({ ...i, from: 'search' }); seen.add(i.key) } }
+    else warn.push(`검색 실패: ${s.message}`)
+  }
+  return { ok: true, issues: out, warn: warn.join(' / ') }
+}
+
+// 기존 이슈에 댓글 (위키 마크업 평문). 가운뎃점은 '/' 로 바꿔 보낸다.
+async function addComment(cfg, key, body) {
+  const miss = missingFields(cfg)
+  if (miss) return { ok: false, message: miss }
+  if (!isIssueKey(key)) return { ok: false, message: `이슈 키가 올바르지 않습니다: ${key}` }
+  const text = replaceMiddleDots(String(body || '').trim())
+  if (!text.text) return { ok: false, message: '댓글 내용이 비어 있습니다' }
+  try {
+    const r = await jiraFetch(cfg, `/rest/api/2/issue/${encodeURIComponent(key)}/comment`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ body: text.text }),
+    })
+    if (!r.ok) return { ok: false, message: errText(r), status: r.status }
+    return { ok: true, id: r.body && r.body.id, middleDots: text.count, url: `${apiBase(cfg.site)}/browse/${key}` }
+  } catch (e) {
+    return { ok: false, message: `댓글 실패: ${e.message}` }
+  }
+}
+
+// 등록 직후 다시 읽은 필드와 기대값 비교 → 경고 문구 목록 (빈 배열이면 이상 없음)
+function verifyCreated(expected, fields) {
+  const w = []
+  const f = fields || {}
+  const e = expected || {}
+  if (Number.isInteger(e.attachments)) {
+    const n = Array.isArray(f.attachment) ? f.attachment.length : 0
+    if (n !== e.attachments) w.push(`첨부 개수가 다릅니다 (올림 ${e.attachments}, 이슈에 ${n})`)
+  }
+  if (Array.isArray(e.labels) && e.labels.length) {
+    const have = new Set(Array.isArray(f.labels) ? f.labels : [])
+    const missing = e.labels.filter(l => !have.has(l))
+    if (missing.length) w.push(`레이블이 빠졌습니다: ${missing.join(', ')}`)
+  }
+  return w
+}
+
 // 자가진단에서 가짜 서버를 바꿔 끼울 때만 쓴다
 function baseCacheClearForTest() { baseCache.clear(); cloudIdCache.clear() }
 
@@ -522,6 +646,7 @@ module.exports = {
   DEFAULT_SITE, authHeader, apiBase, errText, missingFields, buildIssueBody,
   createIssue, attachFile, safeAttachName, attachmentMarkup, setDescription, testConn, listIssueTypes, listCreateFields, buildExtraFields, searchAssignable, pingAuth,
   listBoards, listSprints, pickActiveSprint, resolveSprint, addIssueToSprint,
+  replaceMiddleDots, isIssueKey, buildDupJql, searchIssues, getIssue, findQaCandidates, addComment, verifyCreated,
 }
 
 // ── 자가진단: node src/jira.js ────────────────────────────────
@@ -800,6 +925,64 @@ if (require.main === module) {
     const noDesc = await setDescription(cfgA, 'PROJ-4', '본문')
     assert.ok(!noDesc.ok && noDesc.message.includes('편집 화면'), '실패 사유를 돌려준다: ' + noDesc.message)
 
-    console.log('jira.js 자가진단 통과 — 주소 4 / 페이로드 5 / 오류문구 4 / 필수값 4 / 토큰 폴백 4 / 원인 안내 3 / 이슈타입 3 / 필드 7 / 스프린트 15 / 첨부 본문 8')
+    // ── 가운뎃점 ──
+    assert.deepStrictEqual(replaceMiddleDots('A · B·C'), { text: 'A / B/C', count: 2 })
+    assert.deepStrictEqual(replaceMiddleDots('없음'), { text: '없음', count: 0 })
+    assert.deepStrictEqual(replaceMiddleDots(null), { text: '', count: 0 })
+    assert.strictEqual(replaceMiddleDots('ㆍ 와 ・ 는 건드리지 않는다').count, 0, 'U+00B7 만 바꾼다')
+
+    // ── 이슈 키 · JQL ──
+    assert.ok(isIssueKey('PROJ-12') && isIssueKey('AB_C2-1'))
+    assert.ok(!isIssueKey('proj-1') && !isIssueKey('PROJ-') && !isIssueKey('PROJ-1 OR 1=1'))
+    assert.strictEqual(buildDupJql(' proj ', 'ZRT_AAA_001'),
+      'project = PROJ AND statusCategory != Done AND text ~ "\\"ZRT_AAA_001\\"" ORDER BY updated DESC')
+    assert.ok(buildDupJql('PROJ', 'a"b').includes('\\\\\\"'), '따옴표 이스케이프: ' + buildDupJql('PROJ', 'a"b'))
+    assert.strictEqual(buildDupJql('PROJ x', 'ID'), null, '이상한 프로젝트 키는 거부')
+    assert.strictEqual(buildDupJql('PROJ', ''), null)
+
+    // ── 검색(새 경로 → 옛 경로 폴백) · 조회 · 후보 · 댓글 · 등록 검증 ──
+    baseCacheClearForTest()
+    const sCalls = []
+    const ISSUE = (key, summary, cat = 'new') => ({ key, fields: { summary, status: { name: cat === 'done' ? '완료' : '할 일', statusCategory: { key: cat } }, updated: '2026-12-01' } })
+    global.fetch = async (url, opts = {}) => {
+      sCalls.push({ url, method: opts.method || 'GET', body: opts.body })
+      if (url.includes('/rest/api/2/search/jql?')) return mk(410, { errorMessages: ['gone'] })
+      if (url.includes('/rest/api/2/search?')) return mk(200, { issues: [ISSUE('PROJ-7', '[QA][ZRT_AAA_001] 실패'), ISSUE('PROJ-3', '메모 이슈')] })
+      if (/\/issue\/PROJ-3\?fields=/.test(url)) return mk(200, ISSUE('PROJ-3', '메모 이슈', 'done'))
+      if (/\/issue\/PROJ-404\?fields=/.test(url)) return mk(404, { errorMessages: ['없는 이슈'] })
+      if (url.endsWith('/issue/PROJ-3/comment')) return mk(201, { id: '100' })
+      return mk(404, {})
+    }
+    const sr = await searchIssues(cfgA, 'project = PROJ')
+    assert.ok(sr.ok, '검색 실패: ' + sr.message)
+    assert.ok(sCalls[0].url.includes('/search/jql?') && sCalls[1].url.includes('/search?'), '410 이면 옛 경로로 다시 친다')
+    assert.ok(sCalls[1].url.includes('jql=project%20%3D%20PROJ') && sCalls[1].url.includes('fields=summary%2Cstatus%2Cupdated'))
+    assert.deepStrictEqual(sr.issues[0], { key: 'PROJ-7', summary: '[QA][ZRT_AAA_001] 실패', status: '할 일', done: false, updated: '2026-12-01', url: 'https://a.atlassian.net/browse/PROJ-7' })
+    assert.ok(!(await searchIssues(cfgA, ' ')).ok, '빈 JQL 거부')
+
+    const gi = await getIssue(cfgA, 'PROJ-3')
+    assert.ok(gi.ok && gi.issue.done && gi.issue.status === '완료')
+    assert.ok(!(await getIssue(cfgA, 'bad key')).ok, '잘못된 키는 요청 전에 거부')
+
+    sCalls.length = 0
+    const cand = await findQaCandidates(cfgA, { project: 'PROJ', itemId: 'ZRT_AAA_001', keys: ['PROJ-3', 'PROJ-404', 'PROJ-3', 'x'] })
+    assert.deepStrictEqual(cand.issues.map(i => [i.key, i.from]), [['PROJ-3', 'memo'], ['PROJ-7', 'search']], '메모 키 먼저, 검색 결과의 중복은 뺀다')
+    assert.ok(cand.warn.includes('PROJ-404'), '없는 메모 키는 경고로: ' + cand.warn)
+
+    sCalls.length = 0
+    const cm = await addComment(cfgA, 'PROJ-3', '[재확인] 빌드 · 기기')
+    assert.ok(cm.ok && cm.middleDots === 1, '댓글 실패: ' + cm.message)
+    assert.deepStrictEqual(JSON.parse(sCalls[0].body), { body: '[재확인] 빌드 / 기기' }, '가운뎃점을 바꿔 보낸다')
+    assert.strictEqual(sCalls[0].method, 'POST')
+    assert.ok(!(await addComment(cfgA, 'PROJ-3', '  ')).ok, '빈 댓글 거부')
+    assert.ok(!(await addComment(cfgA, 'PROJ 3', '본문')).ok, '잘못된 키 거부')
+
+    assert.deepStrictEqual(verifyCreated({ attachments: 2, labels: ['qa'] }, { attachment: [{}, {}], labels: ['qa', 'x'] }), [])
+    const vw = verifyCreated({ attachments: 3, labels: ['qa', 'aos'] }, { attachment: [{}], labels: ['qa'] })
+    assert.strictEqual(vw.length, 2)
+    assert.ok(vw[0].includes('올림 3') && vw[0].includes('이슈에 1') && vw[1].includes('aos'))
+    assert.deepStrictEqual(verifyCreated({ attachments: 0 }, {}), [], '첨부 없음 = 0 개')
+
+    console.log('jira.js 자가진단 통과 — 주소 4 / 페이로드 5 / 오류문구 4 / 필수값 4 / 토큰 폴백 4 / 원인 안내 3 / 이슈타입 3 / 필드 7 / 스프린트 15 / 첨부 본문 8 / 가운뎃점 4 / 키·JQL 6 / 검색·조회·후보·댓글 13 / 등록 검증 3')
   })().catch(e => { console.error('자가진단 실패:', e.message); process.exit(1) })
 }

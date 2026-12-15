@@ -27,6 +27,69 @@ const SELECTOR_KEYS = [
 const AT_MIN = -10
 const AT_MAX = 10
 
+// 눌러서는 안 되는 버튼 글자 — 실제 문자·알림이 나가거나 계정이 풀린다. 이런 단계는 시나리오에서 prompt 로 사람에게 맡긴다.
+// 시나리오 검증(qa-scenario.js)·드라이버 탭 직전 확인(qa-driver.js)·에이전트 도구(docs/qa-tools/qa-phone.js)가 같이 쓴다.
+// "1:1 문의 내역"(목록 보기)은 누를 수 있다 — 등록 화면으로 가는 [문의 등록] 은 따로 막힌다.
+// 호출음(설정 줄)은 소리 설정이라 막지 않는다
+const FORBIDDEN_LABEL = /긴급\s*알림|전체\s*무전|호출(?!음)|관리자\s*1:1|1:1\s*문의(?!\s*내역)|문의\s*등록|인증\s*번호|인증번호\s*(전송|발송|받기)|로그아웃|회원\s*탈퇴/
+// 버튼 글자는 짧다. 이보다 긴 줄(설명 문구·안내 문장)은 버튼으로 보지 않는다 — Flutter 는 여러 줄 문구가 한 노드에 온다.
+const FORBIDDEN_LINE_MAX = 20
+
+// 노드 글자가 금지 버튼인지. 줄마다 보고, 짧은 줄만 본다.
+function isForbiddenLabel(label) {
+  return String(label || '').split('\n').some(line => {
+    const t = line.trim()
+    return !!t && t.length <= FORBIDDEN_LINE_MAX && FORBIDDEN_LABEL.test(t)
+  })
+}
+
+// 누르기 직전 확인용: 노드가 금지 버튼인지. 입력란·스위치·체크박스는 버튼이 아니라 막지 않는다 —
+// "인증번호*" 입력란처럼 금지 낱말이 입력란 이름으로 붙어도 그 칸을 눌러 값을 넣을 수 있어야 한다.
+const NOT_BUTTON_CLASS = /(^|\.)(EditText|Switch|CheckBox|SeekBar|RadioButton)$/
+function isForbiddenNode(node) {
+  if (!node) return false
+  if (NOT_BUTTON_CLASS.test(String(node.cls || ''))) return false
+  return isForbiddenLabel(node.label)
+}
+
+// 셀렉터의 글자 조건이 금지 버튼을 가리키면 그 글자, 아니면 ''. (시나리오 검증용 — 적힌 글자 그대로 본다)
+function forbiddenSelectorText(sel) {
+  if (!sel || typeof sel !== 'object') return ''
+  for (const k of ['text', 'textContains', 'textMatches', 'desc', 'descContains']) {
+    if (typeof sel[k] !== 'string') continue
+    // 정규식은 공백 표기(\s? \s* \s+)를 띄어쓰기로 바꿔 글자로 본다
+    const v = k === 'textMatches' ? sel[k].replace(/\\s[*+?]?/g, ' ') : sel[k]
+    if (FORBIDDEN_LABEL.test(v)) return sel[k]
+  }
+  return ''
+}
+
+// (x, y) 를 덮는 글자 있는 보이는 노드 중 문서상 마지막(가장 안쪽). 없으면 null.
+// at 으로 요소 바깥을 누를 때 실제로 눌리는 것이 무엇인지 확인하는 데 쓴다.
+function hitTest(nodes, x, y) {
+  let hit = null
+  for (const n of nodes || []) {
+    if (!n.visible || !n.label || !n.bounds) continue
+    const b = n.bounds
+    if (x >= b.x1 && x <= b.x2 && y >= b.y1 && y <= b.y2) hit = n
+  }
+  return hit
+}
+
+// 증거로 남기는 화면 구조에서 계정 값·비밀번호 칸을 가린다.
+// text / content-desc 값이 secrets 중 하나와 같거나(앞뒤 공백 무시) •●* 로만 된 값이면 '(가림)' 으로 바꾼다.
+// secrets: 문자열 배열(배정된 계정의 아이디·비밀번호 등). 2자 미만 값은 흔한 글자와 겹쳐 쓰지 않는다.
+const MASK_TEXT = '(가림)'
+function maskSecretsInXml(xml, secrets = []) {
+  const set = new Set((secrets || []).map(v => (v === undefined || v === null ? '' : String(v).trim())).filter(v => v.length >= 2))
+  return String(xml || '').replace(/(\s(?:text|content-desc)=)"([^"]*)"/g, (m, head, raw) => {
+    const v = decodeEntities(raw).trim()
+    if (!v) return m
+    if (/^[•●*]+$/.test(v) || set.has(v)) return `${head}"${MASK_TEXT}"`
+    return m
+  })
+}
+
 // 덤프 표준 출력에서 XML 만 남긴다. XML 이 아니면 '' (오류 문구만 온 경우)
 function stripDumpTail(raw) {
   const s = String(raw || '')
@@ -120,8 +183,8 @@ function selectorError(sel) {
   if (sel.textMatches !== undefined) {
     try { new RegExp(sel.textMatches) } catch (e) { return `textMatches 정규식 오류: ${e.message}` }
   }
-  if (sel.index !== undefined && !(Number.isInteger(sel.index) && sel.index >= 0)) {
-    return 'index 는 0 이상의 정수여야 합니다'
+  if (sel.index !== undefined && !Number.isInteger(sel.index)) {
+    return 'index 는 정수여야 합니다 (0 = 첫 번째, -1 = 마지막)'
   }
   if (keys.length === 1 && keys[0] === 'index') return 'index 만으로는 찾을 수 없습니다'
   if (sel.at !== undefined) {
@@ -175,9 +238,12 @@ function findAll(nodes, sel) {
   return nodes.filter(n => n.visible && matches(n, sel, re))
 }
 
-// 한 개만. index 가 있으면 n번째(0부터), 없으면 첫 번째. 없으면 null.
+// 한 개만. index 가 있으면 n번째(0부터), 음수면 뒤에서(-1 = 마지막), 없으면 첫 번째. 없으면 null.
+// 같은 글자가 여럿일 때 팝업 쪽 버튼은 보통 덤프의 마지막이다.
 function find(nodes, sel) {
-  return findAll(nodes, sel)[sel?.index || 0] || null
+  const list = findAll(nodes, sel)
+  const i = sel?.index || 0
+  return list[i < 0 ? list.length + i : i] || null
 }
 
 // 셀렉터 → 탭 좌표. xy 는 화면 비율로, 나머지는 찾은 노드의 중심으로 계산한다.
@@ -209,7 +275,8 @@ function describeSelector(sel) {
 }
 
 module.exports = {
-  SELECTOR_KEYS,
+  SELECTOR_KEYS, FORBIDDEN_LABEL, MASK_TEXT,
+  isForbiddenLabel, isForbiddenNode, forbiddenSelectorText, hitTest, maskSecretsInXml,
   stripDumpTail, decodeEntities, parseBounds, centerOf,
   parseXml, screenOf, selectorError, findAll, find, resolvePoint, pointOf, describeSelector,
 }
@@ -342,7 +409,42 @@ if (require.main === module) {
   assert.ok(selectorError({ xy: [0.5, 0.5], text: '확인' }))
   assert.ok(selectorError({ textMatches: '([' }))
   assert.ok(selectorError({ index: 1 }))
-  assert.ok(selectorError({ text: '확인', index: -1 }))
+  assert.strictEqual(selectorError({ text: '확인', index: -1 }), null, '음수 index = 뒤에서')
+  assert.ok(selectorError({ text: '확인', index: 0.5 }))
+  assert.strictEqual(find(nodes, { text: '확인', index: -1 }).id, 'com.app:id/btn_ok2', '-1 = 마지막')
+  assert.strictEqual(find(nodes, { text: '확인', index: -2 }).id, 'com.app:id/btn_ok')
+  assert.strictEqual(find(nodes, { text: '확인', index: -3 }), null)
+  assert.ok(resolvePoint(nodes, { text: '확인', index: -1 }).node.id.endsWith('btn_ok2'))
+
+  // 금지 버튼
+  for (const l of ['긴급알림', '긴급 알림', '전체무전', '호출', '관리자 1:1', '관리자1:1', '1:1 문의', '문의 등록', '인증번호 전송', '로그아웃', '회원 탈퇴']) {
+    assert.ok(isForbiddenLabel(l), l)
+  }
+  for (const l of ['1:1 문의 내역', '1:1 무전', '1:1 요청 보내기', '확인', '', null, '인증하기']) assert.ok(!isForbiddenLabel(l), String(l))
+  assert.ok(isForbiddenLabel('설정\n로그아웃'), '여러 줄 중 짧은 줄')
+  assert.ok(!isForbiddenLabel('호출음 설정'), '호출음 설정 줄은 누를 수 있다')
+  assert.ok(!isForbiddenNode({ cls: 'android.widget.EditText', label: '인증번호*' }), '입력란은 막지 않는다')
+  assert.ok(!isForbiddenNode({ cls: 'android.widget.Switch', label: '긴급알림' }), '스위치는 막지 않는다')
+  assert.ok(isForbiddenNode({ cls: 'android.widget.Button', label: '인증번호 전송' }))
+  assert.ok(isForbiddenNode({ cls: 'android.view.View', label: '로그아웃' }))
+  assert.ok(!isForbiddenNode(null))
+  assert.ok(!isForbiddenLabel('상대방이 미접속 상태라 확성기 호출 기능으로 다시 시도할 수 있습니다'), '긴 안내 문장은 버튼이 아니다')
+  assert.strictEqual(forbiddenSelectorText({ text: '로그아웃' }), '로그아웃')
+  assert.strictEqual(forbiddenSelectorText({ textMatches: '^긴급\\s?알림$' }), '^긴급\\s?알림$')
+  assert.strictEqual(forbiddenSelectorText({ text: '1:1 문의 내역' }), '')
+  assert.strictEqual(forbiddenSelectorText({ class: 'Button', index: 0 }), '')
+  // 위치 → 그 위치의 가장 안쪽 글자 노드
+  assert.strictEqual(hitTest(nodes, 700, 1400).label, '동의하기')
+  assert.strictEqual(hitTest(nodes, 5000, 5000), null)
+
+  // 증거 가리기: 계정 값과 같은 글자, •●* 만 있는 글자
+  const sec = HEAD + '<hierarchy>' + node({ text: 'qa_user01', bounds: '[0,0][10,10]' }) + node({ text: '••••••', bounds: '[0,0][10,10]' }) +
+    node({ 'content-desc': ' p@ss&amp;1 ', bounds: '[0,0][10,10]' }) + node({ text: '로그인', bounds: '[0,0][10,10]' }) + node({ text: '1', bounds: '[0,0][10,10]' }) + '</hierarchy>'
+  const masked = maskSecretsInXml(sec, ['qa_user01', 'p@ss&1', '1', '', null])
+  assert.deepStrictEqual(parseXml(masked).map(n => n.label), ['(가림)', '(가림)', '(가림)', '로그인', '1'])
+  assert.ok(!masked.includes('qa_user01') && !masked.includes('p@ss'))
+  assert.strictEqual(maskSecretsInXml(sec, []).includes('qa_user01'), true, '계정 값이 없으면 •만 가린다')
+  assert.strictEqual(maskSecretsInXml('', ['x']), '')
   assert.deepStrictEqual(findAll(nodes, { textMatches: '([' }), [], '잘못된 셀렉터는 예외 없이 []')
   assert.strictEqual(find(nodes, null), null)
 
